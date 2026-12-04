@@ -9,7 +9,7 @@ import {
 } from '../services/containerService';
 import { QueueTimeoutError } from '../services/execQueue';
 import { config } from '../config/env';
-import { CHAT_FILE_NAME_RE, parseChatAttachments } from '../routes/chat';
+import { CHAT_FILE_NAME_RE, parseChatAttachments, parseChatReactions, REACTION_EMOJIS } from '../routes/chat';
 import {
   ChatAttachment,
   ChatMessage,
@@ -21,6 +21,7 @@ import {
   Role,
   SendAiMessagePayload,
   SendPeerMessagePayload,
+  ToggleReactionPayload,
 } from '../types';
 
 interface SocketUser extends JwtPayload {
@@ -57,6 +58,9 @@ function validOrigName(name: unknown): string | null {
 
 // 单条消息附件数上限
 const MAX_ATTACHMENTS = 5;
+
+// 单条消息表情回应数上限（防刷）
+const MAX_REACTIONS = 50;
 
 // 校验客户端发来的多附件载荷（files 数组优先；旧客户端单文件 filePath 回退兼容）
 function validChatFiles(payload: { files?: unknown; filePath?: unknown; fileOrigName?: unknown }): ChatAttachment[] {
@@ -193,11 +197,42 @@ export function registerChatHandlers(io: Server): void {
       // 内容与附件一并清除：历史、分析、引用校验都不再可见（已落库的引用快照保留，与微信一致）
       const updated = await prisma.message.update({
         where: { id: msg.id },
-        data: { recalledAt: new Date(), content: '', filePath: null, fileOrigName: null, attachments: Prisma.DbNull },
+        data: { recalledAt: new Date(), content: '', filePath: null, fileOrigName: null, attachments: Prisma.DbNull, reactions: Prisma.DbNull },
       });
       const out = toChatMessage(updated, user.name);
       io.to(roomOf(msg.groupId)).emit('message:recalled', out);
       io.to(teacherRoomOf(msg.classroomId)).emit('message:recalled', out);
+    });
+
+    // 消息表情回应（微信式：同一表情再点一次取消）
+    socket.on('reaction:toggle', async (payload: ToggleReactionPayload) => {
+      if (typeof payload?.messageId !== 'string' || !(REACTION_EMOJIS as readonly string[]).includes(payload.emoji)) return;
+      const msg = await prisma.message.findUnique({ where: { id: payload.messageId } });
+      if (!msg || msg.recalledAt) return;
+      // 权限：PEER 消息组内成员可回应；AI 消息属学生私聊，仅本人可回应
+      if (msg.type === 'PEER') {
+        const member = await prisma.groupMember.findFirst({ where: { groupId: msg.groupId, userId: user.id } });
+        if (!member) return;
+      } else if (msg.senderId !== user.id) {
+        return;
+      }
+      const list = parseChatReactions(msg.reactions);
+      const idx = list.findIndex((r) => r.userId === user.id && r.emoji === payload.emoji);
+      if (idx >= 0) {
+        list.splice(idx, 1);
+      } else {
+        if (list.length >= MAX_REACTIONS) return;
+        list.push({ emoji: payload.emoji, userId: user.id, userName: user.name });
+      }
+      const updated = await prisma.message.update({
+        where: { id: msg.id },
+        data: { reactions: list as unknown as Prisma.InputJsonValue },
+      });
+      const out = { messageId: msg.id, groupId: msg.groupId, classroomId: msg.classroomId, reactions: parseChatReactions(updated.reactions) };
+      // PEER 消息广播到小组房间；AI 消息只发到本人私有房间；两者都同步教师端
+      if (msg.type === 'PEER') io.to(roomOf(msg.groupId)).emit('message:reaction', out);
+      else io.to(userRoomOf(user.id)).emit('message:reaction', out);
+      io.to(teacherRoomOf(msg.classroomId)).emit('message:reaction', out);
     });
 
     // 学生向 AI 提问（学生↔AI）
@@ -415,6 +450,7 @@ function toChatMessage(
     fileOrigName: string | null;
     attachments: Prisma.JsonValue | null;
     quote: string | null;
+    reactions: Prisma.JsonValue | null;
     recalledAt: Date | null;
     createdAt: Date;
   },
@@ -434,6 +470,7 @@ function toChatMessage(
     fileOrigName: msg.fileOrigName,
     attachments: parseChatAttachments(msg.attachments, msg.filePath, msg.fileOrigName),
     quote: parseQuote(msg.quote),
+    reactions: parseChatReactions(msg.reactions),
     recalledAt: msg.recalledAt ? msg.recalledAt.toISOString() : null,
     createdAt: msg.createdAt.toISOString(),
   };

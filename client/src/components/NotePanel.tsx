@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
 import { NotebookPen, FileText, Pencil, Trash2, Loader2, X, Check, Users, Download } from 'lucide-react';
 import { api } from '../lib/api';
+import { getScrollPos, saveScrollPos } from '../lib/scrollMemory';
 import { NoteItem, DocumentLite } from '../types';
 import { cn } from '../lib/cn';
 import { csvCell, localDateStr, saveCsv } from '../lib/csv';
@@ -64,6 +65,12 @@ export default function NotePanel({ classroomId, documentId, documents, refreshK
   const [editingId, setEditingId] = useState<string | null>(null);
   const [editInput, setEditInput] = useState('');
   const scrollRef = useRef<HTMLDivElement>(null);
+  const inputRef = useRef<HTMLTextAreaElement>(null);
+  const editRef = useRef<HTMLTextAreaElement>(null);
+  // 用户是否贴近底部（<80px）：新增笔记时仅在此情况下自动跟滚，回看旧笔记不被打断
+  const nearBottomRef = useRef(true);
+  // 每个课堂只在首次加载完成后恢复一次记忆位置；之后的 load() 刷新由用户操作触发，不抢滚动
+  const restoredRef = useRef(false);
 
   const activeTitle = documents.find((d) => d.id === documentId)?.title;
 
@@ -81,10 +88,40 @@ export default function NotePanel({ classroomId, documentId, documents, refreshK
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [classroomId, refreshKey]);
 
-  // 自动滚底
+  // 新增笔记自动滚底（仅当用户本就贴近底部；回看旧笔记时不打断）
   useEffect(() => {
+    if (!nearBottomRef.current) return;
     scrollRef.current?.scrollTo({ top: scrollRef.current.scrollHeight, behavior: 'smooth' });
   }, [notes]);
+
+  // 首次加载完成后恢复上次停留的滚动位置（切走面板再回来不刷新位置）
+  useEffect(() => {
+    if (loading || restoredRef.current) return;
+    restoredRef.current = true;
+    const saved = getScrollPos(`notes|${classroomId}`);
+    if (saved != null && scrollRef.current) scrollRef.current.scrollTop = saved;
+  }, [loading, classroomId]);
+
+  // 切换课堂后允许重新恢复
+  useEffect(() => {
+    restoredRef.current = false;
+  }, [classroomId]);
+
+  // 新建输入框随内容自动增高：先重置再量 scrollHeight，超过 max-h 后内部滚动
+  useEffect(() => {
+    const el = inputRef.current;
+    if (!el) return;
+    el.style.height = 'auto';
+    el.style.height = `${el.scrollHeight}px`;
+  }, [input]);
+
+  // 编辑输入框同款自动增高（editingId 变化时内容切换也要重算）
+  useEffect(() => {
+    const el = editRef.current;
+    if (!el) return;
+    el.style.height = 'auto';
+    el.style.height = `${el.scrollHeight}px`;
+  }, [editInput, editingId]);
 
   const add = async () => {
     const content = input.trim();
@@ -179,7 +216,15 @@ export default function NotePanel({ classroomId, documentId, documents, refreshK
         </button>
       </div>
       {/* 笔记时间线 */}
-      <div ref={scrollRef} className="flex-1 space-y-3 overflow-auto p-4">
+      <div
+        ref={scrollRef}
+        onScroll={(e) => {
+          const el = e.currentTarget;
+          nearBottomRef.current = el.scrollHeight - el.scrollTop - el.clientHeight < 80;
+          saveScrollPos(`notes|${classroomId}`, el.scrollTop);
+        }}
+        className="flex-1 space-y-3 overflow-auto p-4"
+      >
         {loading ? (
           <div className="flex h-full items-center justify-center text-ink-500">
             <Loader2 className="animate-spin" />
@@ -243,12 +288,13 @@ export default function NotePanel({ classroomId, documentId, documents, refreshK
                 <div className="space-y-2">
                   {isAnnotation(n) && <NoteQuote n={n} />}
                   <textarea
+                    ref={editRef}
                     value={editInput}
                     onChange={(e) => setEditInput(e.target.value)}
-                    rows={3}
+                    rows={1}
                     autoFocus
                     placeholder={isAnnotation(n) ? '补充评论（可留空）…' : undefined}
-                    className="w-full resize-none rounded-lg border border-ink-900/10 bg-white px-2.5 py-2 text-sm text-ink-900 outline-none focus:border-brand-500"
+                    className="max-h-72 min-h-[36px] w-full resize-none overflow-y-auto rounded-lg border border-ink-900/10 bg-white px-2.5 py-2 text-sm text-ink-900 outline-none transition-[height] duration-150 ease-out focus:border-brand-500"
                   />
                   <div className="flex justify-end gap-2">
                     <button
@@ -297,11 +343,12 @@ export default function NotePanel({ classroomId, documentId, documents, refreshK
       <div className="border-t border-ink-900/5 p-3">
         <div className="flex items-end gap-2 rounded-xl border border-ink-900/10 bg-[#f7f8fa] p-2 focus-within:border-amber-500">
           <textarea
+            ref={inputRef}
             value={input}
             onChange={(e) => setInput(e.target.value)}
             rows={1}
             placeholder={activeTitle ? `记录关于《${activeTitle}》的想法…` : '记录你的想法…'}
-            className="max-h-40 min-h-[36px] flex-1 resize-none bg-transparent px-2 py-1.5 text-sm text-ink-900 outline-none placeholder:text-ink-500/50"
+            className="max-h-40 min-h-[36px] flex-1 resize-none overflow-y-auto bg-transparent px-2 py-1.5 text-sm text-ink-900 outline-none transition-[height] duration-150 ease-out placeholder:text-ink-500/50"
           />
           <button
             onClick={add}

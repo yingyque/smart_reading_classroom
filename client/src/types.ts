@@ -36,6 +36,13 @@ export interface ChatAttachment {
   origName: string | null;
 }
 
+// 单条表情回应（微信式消息表态）
+export interface ChatReaction {
+  emoji: string;
+  userId: string;
+  userName: string;
+}
+
 export interface ChatMessage {
   id: string;
   type: MessageType;
@@ -52,6 +59,8 @@ export interface ChatMessage {
   /** 附件数组（服务端归一化，无附件为空数组；旧服务端响应可能缺省，展示层需回退 filePath） */
   attachments?: ChatAttachment[];
   quote: MessageQuote | null;
+  /** 表情回应列表（服务端归一化；无回应为空数组，旧响应可能缺省） */
+  reactions?: ChatReaction[];
   /** 撤回时间（null=未撤回）；撤回后 content/filePath 为空 */
   recalledAt: string | null;
   createdAt: string;

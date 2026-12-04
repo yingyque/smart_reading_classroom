@@ -2,7 +2,7 @@ import { Router, Response } from 'express';
 import { prisma } from '../lib/prisma';
 import { authRequired, AuthedRequest } from '../middleware/auth';
 import { buildAnalytics } from '../services/analyticsService';
-import { parseChatAttachments } from './chat';
+import { parseChatAttachments, parseChatReactions } from './chat';
 
 const router = Router();
 
@@ -67,6 +67,7 @@ router.get('/:classroomId/messages/:groupId', authRequired, async (req: AuthedRe
       fileOrigName: m.fileOrigName,
       attachments: parseChatAttachments(m.attachments, m.filePath, m.fileOrigName),
       quote: m.quote ? safeParseQuote(m.quote) : null,
+      reactions: parseChatReactions(m.reactions),
       recalledAt: m.recalledAt ? m.recalledAt.toISOString() : null,
       createdAt: m.createdAt.toISOString(),
     })),

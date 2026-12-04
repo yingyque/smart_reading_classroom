@@ -34,6 +34,13 @@ export interface ChatAttachment {
   origName: string | null;
 }
 
+// 单条表情回应（微信式消息表态；同一用户对同一消息可有多个不同表情）
+export interface ChatReaction {
+  emoji: string;
+  userId: string;
+  userName: string;
+}
+
 // 实时聊天消息（落库后广播的形态）
 export interface ChatMessage {
   id: string;
@@ -51,6 +58,8 @@ export interface ChatMessage {
   /** 附件列表（服务端已归一化：新消息读 attachments 列，旧消息由 filePath 回退；无附件为空数组） */
   attachments: ChatAttachment[];
   quote: MessageQuote | null;
+  /** 表情回应列表（无回应为空数组） */
+  reactions: ChatReaction[];
   /** 撤回时间（null=未撤回）；撤回后 content/filePath 已清空 */
   recalledAt: string | null;
   createdAt: string;
@@ -101,6 +110,12 @@ export interface SendAiMessagePayload {
 // 撤回自己的小组消息（仅 PEER，2 分钟内）
 export interface RecallMessagePayload {
   messageId: string;
+}
+
+// 消息表情回应（微信式：同一表情再点一次为取消）
+export interface ToggleReactionPayload {
+  messageId: string;
+  emoji: string;
 }
 
 // 分析聚合返回结构

@@ -1,9 +1,10 @@
 import { useCallback, useEffect, useRef, useState, type ChangeEvent, type DragEvent, type MouseEvent as ReactMouseEvent } from 'react';
-import { Send, Bot, Users, Loader2, Paperclip, FileText, X, Quote, Copy, Undo2 } from 'lucide-react';
+import { Send, Bot, Users, Loader2, Paperclip, FileText, X, Quote, Copy, Undo2, Smile } from 'lucide-react';
 import { Socket } from 'socket.io-client';
 import { api, getToken } from '../lib/api';
 import { API_PREFIX } from '../lib/config';
-import { ChatMessage, MessageType, User } from '../types';
+import { getScrollPos, saveScrollPos } from '../lib/scrollMemory';
+import { ChatMessage, ChatReaction, MessageType, User } from '../types';
 import { CHAT_FONT_SIZES, getChatFontSize, subscribeChatFontSize } from '../lib/chatFont';
 import { cn } from '../lib/cn';
 import MarkdownContent from './MarkdownContent';
@@ -20,7 +21,7 @@ function isImageFileName(name: string): boolean {
 
 // 客户端允许上传的附件类型（与服务端白名单一致）
 function isAllowedFileName(name: string): boolean {
-  return /\.(png|jpe?g|gif|webp|pdf|docx?|pptx?|xlsx?)$/i.test(name);
+  return /\.(png|jpe?g|gif|webp|pdf|docx?|pptx?|xlsx?|xmind)$/i.test(name);
 }
 
 // 附件大小展示（KB / MB）
@@ -32,8 +33,62 @@ function formatSize(bytes: number): string {
 // 撤回时限（与服务端一致，微信同款 2 分钟）
 const RECALL_WINDOW_MS = 2 * 60 * 1000;
 
+// 消息表情回应快捷表情（与服务端 REACTION_EMOJIS 白名单一致）
+const REACTION_EMOJIS = ['👍', '❤️', '😂', '😮', '😢', '🙏', '🎉', '🤔'];
+
 // 单条消息附件数上限（与服务端 MAX_ATTACHMENTS 一致）
 const MAX_PENDING_FILES = 5;
+
+// ===== 表情面板（参考微信：最近使用 + 分类标签）=====
+// 分类与常用表情（unicode emoji，各端原生渲染，无需图片资源）
+const EMOJI_CATEGORIES: { key: string; label: string; emojis: string[] }[] = [
+  {
+    key: 'face',
+    label: '笑脸',
+    emojis: ['😀','😁','😂','🤣','😊','😇','🙂','😉','😍','😘','😗','😙','😚','😋','😜','🤪','😝','🤗','🤭','🤫','😎','🤓','🥳','😏','😅','😌','😪','😴','🤯','🥺','😢','😭','😤','😠','😡','🤬','😱','😳','🥵','🥶','😒','🤔'],
+  },
+  {
+    key: 'hand',
+    label: '手势',
+    emojis: ['👋','🤚','🖐','✋','🖖','👌','🤌','🤏','✌️','🤞','🤟','🤘','🤙','👈','👉','👆','👇','☝️','👍','👎','✊','👊','🤛','🤜','👏','🙌','🤝','🙏','💪','🫶','🫡'],
+  },
+  {
+    key: 'animal',
+    label: '动物',
+    emojis: ['🐶','🐱','🐭','🐹','🐰','🦊','🐻','🐼','🐨','🐯','🦁','🐮','🐷','🐸','🐵','🐔','🐧','🐦','🦆','🦅','🦉','🐴','🦄','🐝','🦋','🐌','🐞','🐢','🐍','🐙','🦀','🐬','🐳','🦈','🐊'],
+  },
+  {
+    key: 'food',
+    label: '食物',
+    emojis: ['🍎','🍐','🍊','🍋','🍌','🍉','🍇','🍓','🍒','🍑','🥭','🍍','🥥','🥝','🍅','🥑','🥕','🌽','🥔','🍄','🍞','🥐','🥖','🧀','🥚','🍳','🥓','🍗','🍔','🍟','🍕','🍜','🍣','🍩','🍪','🎂','🍰','☕','🍵','🥤','🍺'],
+  },
+  {
+    key: 'activity',
+    label: '活动',
+    emojis: ['⚽','🏀','🏈','⚾','🎾','🏐','🏓','🏸','🎱','🎯','🎮','🎲','🏆','🥇','🎸','🎹','🎺','🎻','🎤','🎧','🎨','🎬','🎿','🏄','🏊','🚴','🧗','🏹','🎁','🎉','🎊','🎈','🎆','🎇'],
+  },
+  {
+    key: 'object',
+    label: '物品',
+    emojis: ['⌚','📱','💻','⌨️','🖥','🖨','📷','📹','🎥','📞','☎️','📺','📻','⏰','⏳','🔋','💡','🔦','🕯','💰','💳','💎','🔧','🔨','⚙️','🧰','💊','💉','🩹','🚪','🛏','🚽','🚿','🧹','🧺','🎒','👓','☂️','🔑','🔒'],
+  },
+  {
+    key: 'symbol',
+    label: '符号',
+    emojis: ['❤️','🧡','💛','💚','💙','💜','🖤','🤍','💔','❣️','💕','💞','💓','💗','💖','💘','💝','💟','✅','❌','❓','❗','⭕','🚫','⛔','💯','⚠️','♻️','⭐','🌟','✨','🔥','💥','🌈','☀️','🌙','⛅','❄️','🌊'],
+  },
+];
+
+// 最近使用表情（localStorage 持久化，最多 24 个）
+const RECENT_EMOJI_KEY = 'chat-recent-emojis';
+function loadRecentEmojis(): string[] {
+  try {
+    const arr = JSON.parse(localStorage.getItem(RECENT_EMOJI_KEY) ?? '[]');
+    return Array.isArray(arr) ? arr.filter((e) => typeof e === 'string').slice(0, 24) : [];
+  } catch {
+    return [];
+  }
+}
 
 // 该消息当前是否可由我撤回（自己的小组消息、未撤回、2 分钟内）
 function canRecallMsg(m: ChatMessage, meId: string): boolean {
@@ -82,7 +137,10 @@ interface Props {
 
 export default function DiscussionPanel({ socket, classroomId, groupId, documentId, me, tab, jumpToMessageId, onJumpDone }: Props) {
   const [messages, setMessages] = useState<ChatMessage[]>([]);
-  const [input, setInput] = useState('');
+  // 两标签独立草稿：小组讨论与 AI 讨论切换时互不串扰，各写各的
+  const [drafts, setDrafts] = useState<Record<MessageType, string>>({ PEER: '', AI: '' });
+  const input = drafts[tab];
+  const setInput = (v: string) => setDrafts((d) => ({ ...d, [tab]: v }));
   const [aiTyping, setAiTyping] = useState(false);
   // 排队位次（null = 不在排队）：全班并发高时 AI 请求进全局队列，显示位次
   const [queuePos, setQueuePos] = useState<number | null>(null);
@@ -124,6 +182,60 @@ export default function DiscussionPanel({ socket, classroomId, groupId, document
     [],
   );
 
+  // ===== 表情面板 =====
+  const [emojiOpen, setEmojiOpen] = useState(false);
+  // 当前分类：有最近使用记录时默认停在「最近」，否则停在第一个分类
+  const [emojiCat, setEmojiCat] = useState(() => (loadRecentEmojis().length ? 'recent' : EMOJI_CATEGORIES[0].key));
+  const [recentEmojis, setRecentEmojis] = useState<string[]>(loadRecentEmojis);
+
+  // 表情插入光标处，记入「最近使用」，并收起面板（选完即消失，无需再点一下）
+  const insertEmoji = (emoji: string) => {
+    const el = textareaRef.current;
+    if (el) {
+      const { selectionStart, selectionEnd } = el;
+      setInput(input.slice(0, selectionStart) + emoji + input.slice(selectionEnd));
+      requestAnimationFrame(() => {
+        el.focus();
+        el.selectionStart = el.selectionEnd = selectionStart + emoji.length;
+      });
+    } else {
+      setInput(input + emoji);
+    }
+    setEmojiOpen(false);
+    setRecentEmojis((prev) => {
+      const next = [emoji, ...prev.filter((e) => e !== emoji)].slice(0, 24);
+      try {
+        localStorage.setItem(RECENT_EMOJI_KEY, JSON.stringify(next));
+      } catch {
+        // 存储失败不影响本次会话使用
+      }
+      return next;
+    });
+  };
+
+  // 表情面板：点击面板与表情按钮以外区域 / 按 Esc 关闭
+  useEffect(() => {
+    if (!emojiOpen) return;
+    const close = () => setEmojiOpen(false);
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') close();
+    };
+    window.addEventListener('click', close);
+    window.addEventListener('keydown', onKey);
+    return () => {
+      window.removeEventListener('click', close);
+      window.removeEventListener('keydown', onKey);
+    };
+  }, [emojiOpen]);
+
+  // 输入框随内容自动增高：先重置再量 scrollHeight；超过 max-h-72 后出现内部滚动条
+  useEffect(() => {
+    const el = textareaRef.current;
+    if (!el) return;
+    el.style.height = 'auto';
+    el.style.height = `${el.scrollHeight}px`;
+  }, [input]);
+
   // 加载历史消息（silent=true 为静默同步：按 id 合并去重、不显示加载态；
   // 无新消息时返回原数组引用，避免触发无谓的重渲染和滚动）
   const loadHistory = useCallback(
@@ -141,6 +253,10 @@ export default function DiscussionPanel({ socket, classroomId, groupId, document
               // 新消息追加；已撤回状态同步（socket 事件丢失时靠这里兜底）
               if (!old || (!!old.recalledAt !== !!m.recalledAt)) {
                 byId.set(m.id, m);
+                changed = true;
+              } else if (JSON.stringify(old.reactions ?? []) !== JSON.stringify(m.reactions ?? [])) {
+                // 表情回应兜底同步（socket reaction 事件丢失时）
+                byId.set(m.id, { ...old, reactions: m.reactions });
                 changed = true;
               }
             }
@@ -211,15 +327,21 @@ export default function DiscussionPanel({ socket, classroomId, groupId, document
     const onQueued = (p: { groupId: string; position: number }) => {
       if (p.groupId === groupId) setQueuePos(p.position);
     };
+    // 表情回应更新：按消息 id 原位替换回应列表（AI 私聊消息只发到本人房间，列表里没有就不处理）
+    const onReaction = (p: { messageId: string; reactions: ChatReaction[] }) => {
+      setMessages((prev) => prev.map((m) => (m.id === p.messageId ? { ...m, reactions: p.reactions } : m)));
+    };
 
     socket.on('message:new', onNew);
     socket.on('message:recalled', onRecalled);
+    socket.on('message:reaction', onReaction);
     socket.on('ai:typing', onTyping);
     socket.on('ai:queued', onQueued);
     return () => {
       socket.off('connect', onConnect);
       socket.off('message:new', onNew);
       socket.off('message:recalled', onRecalled);
+      socket.off('message:reaction', onReaction);
       socket.off('ai:typing', onTyping);
       socket.off('ai:queued', onQueued);
     };
@@ -244,10 +366,22 @@ export default function DiscussionPanel({ socket, classroomId, groupId, document
     };
   }, [loadHistory]);
 
-  // 自动滚底
+  // 用户是否贴近列表底部：新消息到达时只在贴近底部才自动滚底，回看历史时不打断
+  const nearBottomRef = useRef(true);
+
+  // 新消息自动滚底（不再依赖 tab：切标签不强制滚底，由下方恢复逻辑接管）
   useEffect(() => {
+    if (!nearBottomRef.current) return;
     scrollRef.current?.scrollTo({ top: scrollRef.current.scrollHeight, behavior: 'smooth' });
-  }, [messages, aiTyping, queuePos, tab]);
+  }, [messages, aiTyping, queuePos]);
+
+  // 滚动位置记忆：切标签 / 切去学习笔记再回来时，恢复该标签上次停留的位置
+  useEffect(() => {
+    const el = scrollRef.current;
+    if (!el || loading) return;
+    const saved = getScrollPos(`${groupId}|${tab}`);
+    if (saved != null) el.scrollTop = saved;
+  }, [tab, groupId, loading]);
 
   // 切换标签（小组/AI）时清除引用：AI 讨论不支持引用
   useEffect(() => {
@@ -269,7 +403,7 @@ export default function DiscussionPanel({ socket, classroomId, groupId, document
     // 顺序上传：保持选择顺序即发送顺序
     for (const file of list) {
       if (!isAllowedFileName(file.name)) {
-        alert(`「${file.name}」不支持：仅支持图片（PNG / JPG / GIF / WebP）与 PDF / Word / PPT / Excel 文件`);
+        alert(`「${file.name}」不支持：仅支持图片（PNG / JPG / GIF / WebP）与 PDF / Word / PPT / Excel / XMind 文件`);
         continue;
       }
       if (file.size > 50 * 1024 * 1024) {
@@ -371,6 +505,12 @@ export default function DiscussionPanel({ socket, classroomId, groupId, document
     setQuoting(null);
   };
 
+  // 消息表情回应（微信式：同一表情再点一次取消）
+  const toggleReaction = (messageId: string, emoji: string) => {
+    socket.emit('reaction:toggle', { messageId, emoji });
+    setCtxMenu(null);
+  };
+
   // 点击引用块跳回原消息并高亮
   const jumpToQuoted = (quoteId: string) => {
     const el = document.getElementById(`msg-${quoteId}`);
@@ -452,7 +592,17 @@ export default function DiscussionPanel({ socket, classroomId, groupId, document
   return (
     <div className="flex h-full flex-col bg-white">
       {/* 消息流 */}
-      <div ref={scrollRef} className="flex-1 space-y-3 overflow-auto p-4">
+      <div
+        ref={scrollRef}
+        onScroll={() => {
+          const el = scrollRef.current;
+          if (!el) return;
+          nearBottomRef.current = el.scrollHeight - el.scrollTop - el.clientHeight < 80;
+          // 持续记录当前标签的停留位置（组件外存储，卸载重挂也不丢）
+          saveScrollPos(`${groupId}|${tab}`, el.scrollTop);
+        }}
+        className="flex-1 space-y-3 overflow-auto p-4"
+      >
         {loading ? (
           <div className="flex h-full items-center justify-center text-ink-500">
             <Loader2 className="animate-spin" />
@@ -477,6 +627,7 @@ export default function DiscussionPanel({ socket, classroomId, groupId, document
               key={m.id}
               msg={m}
               mine={m.senderId === me.id && !m.isAiReply}
+              meId={me.id}
               canQuote={tab === 'PEER'}
               canRecall={canRecallMsg(m, me.id)}
               reEditDraft={m.senderId === me.id && !m.isAiReply ? recalledDrafts[m.id] : undefined}
@@ -484,6 +635,7 @@ export default function DiscussionPanel({ socket, classroomId, groupId, document
               onQuote={setQuoting}
               onRecall={recall}
               onReEdit={reEdit}
+              onToggleReaction={toggleReaction}
               onJumpToQuoted={jumpToQuoted}
               onContextMenu={openContextMenu}
             />
@@ -588,6 +740,47 @@ export default function DiscussionPanel({ socket, classroomId, groupId, document
               )}
             </div>
           )}
+          {/* 表情面板（微信风格：上方表情网格 + 底部分类标签，最近使用排最前） */}
+          {emojiOpen && (
+            <div className="mb-1.5" onClick={(e) => e.stopPropagation()}>
+              <div className="grid h-40 grid-cols-10 content-start gap-0.5 overflow-y-auto rounded-lg border border-ink-900/10 bg-white p-1.5">
+                {(emojiCat === 'recent' ? recentEmojis : EMOJI_CATEGORIES.find((c) => c.key === emojiCat)!.emojis).map((emoji, i) => (
+                  <button
+                    key={`${emoji}-${i}`}
+                    onClick={() => insertEmoji(emoji)}
+                    className="rounded p-0.5 text-xl leading-none transition-colors hover:bg-ink-900/5"
+                  >
+                    {emoji}
+                  </button>
+                ))}
+              </div>
+              <div className="mt-1.5 flex flex-wrap items-center gap-0.5 px-0.5">
+                {recentEmojis.length > 0 && (
+                  <button
+                    onClick={() => setEmojiCat('recent')}
+                    className={cn(
+                      'rounded px-1.5 py-0.5 text-xs transition-colors',
+                      emojiCat === 'recent' ? 'bg-ink-900/10 text-ink-900' : 'text-ink-500 hover:bg-ink-900/5',
+                    )}
+                  >
+                    最近
+                  </button>
+                )}
+                {EMOJI_CATEGORIES.map((c) => (
+                  <button
+                    key={c.key}
+                    onClick={() => setEmojiCat(c.key)}
+                    className={cn(
+                      'rounded px-1.5 py-0.5 text-xs transition-colors',
+                      emojiCat === c.key ? 'bg-ink-900/10 text-ink-900' : 'text-ink-500 hover:bg-ink-900/5',
+                    )}
+                  >
+                    {c.label}
+                  </button>
+                ))}
+              </div>
+            </div>
+          )}
           <div className="flex items-end gap-2">
             <textarea
               ref={textareaRef}
@@ -625,8 +818,18 @@ export default function DiscussionPanel({ socket, classroomId, groupId, document
               rows={1}
               placeholder={tab === 'PEER' ? '对小组成员说点什么…' : '向 AI 提问…'}
               style={{ fontSize: fontPx }}
-              className="max-h-28 min-h-[36px] flex-1 resize-none bg-transparent px-2 py-1.5 leading-relaxed text-ink-900 outline-none placeholder:text-ink-500/50"
+              className="max-h-72 min-h-[36px] flex-1 resize-none overflow-y-auto bg-transparent px-2 py-1.5 leading-relaxed text-ink-900 outline-none transition-[height] duration-150 ease-out placeholder:text-ink-500/50"
             />
+            <button
+              onClick={(e) => {
+                e.stopPropagation();
+                setEmojiOpen((v) => !v);
+              }}
+              title="表情"
+              className="flex h-9 w-9 shrink-0 items-center justify-center rounded-lg text-ink-400 transition-colors hover:bg-ink-900/5 hover:text-ink-900"
+            >
+              <Smile size={16} />
+            </button>
             <button
               onClick={() => fileInputRef.current?.click()}
               disabled={uploadCount > 0}
@@ -638,7 +841,7 @@ export default function DiscussionPanel({ socket, classroomId, groupId, document
             <input
               ref={fileInputRef}
               type="file"
-              accept="image/png,image/jpeg,image/gif,image/webp,.pdf,.doc,.docx,.ppt,.pptx,.xls,.xlsx"
+              accept="image/png,image/jpeg,image/gif,image/webp,.pdf,.doc,.docx,.ppt,.pptx,.xls,.xlsx,.xmind"
               multiple
               className="hidden"
               onChange={pickFile}
@@ -657,12 +860,29 @@ export default function DiscussionPanel({ socket, classroomId, groupId, document
         </div>
       </div>
 
-      {/* 右键/双指点击消息的操作菜单：引用 / 复制 / 粘贴 / 撤回 */}
+      {/* 右键/双指点击消息的操作菜单：快捷表情回应 / 引用 / 复制 / 撤回 */}
       {ctxMenu && (
         <div
           className="fixed z-[90] min-w-[112px] rounded-lg border border-ink-900/10 bg-white py-1 shadow-lg"
           style={{ left: ctxMenu.x, top: ctxMenu.y }}
         >
+          {!ctxMenu.msg.recalledAt && (
+            <div className="flex items-center gap-0.5 border-b border-ink-900/5 px-2 py-1.5">
+              {REACTION_EMOJIS.map((emoji) => (
+                <button
+                  key={emoji}
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    toggleReaction(ctxMenu.msg.id, emoji);
+                  }}
+                  title="回应"
+                  className="rounded p-0.5 text-lg leading-none transition-transform hover:scale-125"
+                >
+                  {emoji}
+                </button>
+              ))}
+            </div>
+          )}
           {tab === 'PEER' && !ctxMenu.msg.isAiReply && !ctxMenu.msg.recalledAt && (
             <button
               onClick={(e) => {
@@ -708,6 +928,7 @@ export default function DiscussionPanel({ socket, classroomId, groupId, document
 function Bubble({
   msg,
   mine,
+  meId,
   canQuote,
   canRecall,
   reEditDraft,
@@ -715,11 +936,14 @@ function Bubble({
   onQuote,
   onRecall,
   onReEdit,
+  onToggleReaction,
   onJumpToQuoted,
   onContextMenu,
 }: {
   msg: ChatMessage;
   mine: boolean;
+  /** 当前用户 id（高亮自己点过的回应、点胶囊切换自己的回应） */
+  meId: string;
   /** 小组讨论标签下显示「引用」按钮 */
   canQuote: boolean;
   /** 自己 2 分钟内的小组消息显示「撤回」按钮 */
@@ -731,6 +955,7 @@ function Bubble({
   onQuote: (m: ChatMessage) => void;
   onRecall: (m: ChatMessage) => void;
   onReEdit: (id: string) => void;
+  onToggleReaction: (messageId: string, emoji: string) => void;
   onJumpToQuoted: (quoteId: string) => void;
   /** 右键/双指点击（Mac）/Windows 右键 → 操作菜单 */
   onContextMenu: (e: ReactMouseEvent, msg: ChatMessage) => void;
@@ -742,6 +967,16 @@ function Bubble({
     : msg.filePath
       ? [{ path: msg.filePath, origName: msg.fileOrigName }]
       : [];
+  // 表情回应按 emoji 聚合（计数 + 名单；点胶囊切换自己的回应）
+  const reactionGroups = Object.values(
+    (msg.reactions ?? []).reduce<Record<string, { emoji: string; users: string[]; count: number; mine: boolean }>>((acc, r) => {
+      const g = (acc[r.emoji] ??= { emoji: r.emoji, users: [], count: 0, mine: false });
+      g.users.push(r.userName);
+      g.count += 1;
+      if (r.userId === meId) g.mine = true;
+      return acc;
+    }, {}),
+  );
   // 已撤回：仅保留灰色提示（id 供引用跳转定位）；有保存原文时可「重新编辑」
   if (msg.recalledAt) {
     return (
@@ -872,6 +1107,27 @@ function Bubble({
           </div>
         )}
       </div>
+      {/* 表情回应胶囊（微信式：点一下加上/取消自己的同款回应，悬停看名单） */}
+      {reactionGroups.length > 0 && (
+        <div className={cn('mt-0.5 flex flex-wrap gap-1 px-1', mine ? 'justify-end' : 'justify-start')}>
+          {reactionGroups.map((g) => (
+            <button
+              key={g.emoji}
+              onClick={() => onToggleReaction(msg.id, g.emoji)}
+              title={g.users.join('、')}
+              className={cn(
+                'flex items-center gap-0.5 rounded-full border px-1.5 py-0.5 text-xs leading-none transition-colors',
+                g.mine
+                  ? 'border-brand-500 bg-brand-50 text-brand-700'
+                  : 'border-ink-900/10 bg-ink-900/5 text-ink-700 hover:bg-ink-900/10',
+              )}
+            >
+              <span className="text-sm">{g.emoji}</span>
+              {g.count > 1 && <span>{g.count}</span>}
+            </button>
+          ))}
+        </div>
+      )}
     </div>
   );
 }
