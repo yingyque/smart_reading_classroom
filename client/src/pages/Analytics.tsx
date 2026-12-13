@@ -432,6 +432,7 @@ export default function Analytics() {
                     <th className="px-3 py-2 font-medium">小组</th>
                     <th className="px-3 py-2 font-medium text-right">小组发言</th>
                     <th className="px-3 py-2 font-medium text-right">AI 提问</th>
+                    <th className="px-3 py-2 font-medium text-right">学习笔记</th>
                     <th className="px-3 py-2 font-medium text-right">总计</th>
                   </tr>
                 </thead>
@@ -451,12 +452,13 @@ export default function Analytics() {
                       <td className="px-3 py-2 text-ink-500">{p.groupName}</td>
                       <td className="px-3 py-2 text-right text-brand-600">{p.peer}</td>
                       <td className="px-3 py-2 text-right text-violet-500">{p.ai}</td>
+                      <td className="px-3 py-2 text-right text-emerald-600">{p.notes}</td>
                       <td className="px-3 py-2 text-right font-semibold text-ink-900">{p.peer + p.ai}</td>
                     </tr>
                   ))}
                   {!(data?.personalProfiles ?? []).length && (
                     <tr>
-                      <td colSpan={6} className="px-3 py-8 text-center text-ink-500">
+                      <td colSpan={7} className="px-3 py-8 text-center text-ink-500">
                         暂无学生发言数据
                       </td>
                     </tr>

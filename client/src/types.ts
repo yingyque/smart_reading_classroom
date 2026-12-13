@@ -147,6 +147,7 @@ export interface PersonalProfileItem {
   groupName: string;
   peer: number;
   ai: number;
+  notes: number;
 }
 
 export interface TimelineItem {

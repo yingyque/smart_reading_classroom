@@ -140,6 +140,7 @@ export interface PersonalProfileItem {
   groupName: string;
   peer: number;
   ai: number;
+  notes: number; // 学习笔记数（含普通笔记/高亮/划线）
 }
 
 export interface TimelineItem {

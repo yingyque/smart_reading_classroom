@@ -133,6 +133,7 @@ export async function buildAnalytics(classroomId: string): Promise<AnalyticsResu
         groupName: g.name,
         peer: uPeer,
         ai: uAi,
+        notes: noteCountByUser.get(member.userId) ?? 0,
       });
     }
 
