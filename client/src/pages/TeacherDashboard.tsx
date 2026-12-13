@@ -17,6 +17,7 @@ import {
   Play,
   Trash2,
   GripVertical,
+  Pencil,
 } from 'lucide-react';
 import { api } from '../lib/api';
 import { useAuth } from '../context/AuthContext';
@@ -57,6 +58,9 @@ export default function TeacherDashboard() {
   const [uploading, setUploading] = useState(false);
   const [grouping, setGrouping] = useState(false);
   const [wsBusy, setWsBusy] = useState<string | null>(null);
+  const [editingName, setEditingName] = useState(false); // 课堂名行内编辑
+  const [nameDraft, setNameDraft] = useState('');
+  const [deletingClass, setDeletingClass] = useState(false);
   const fileRef = useRef<HTMLInputElement>(null);
 
   const loadClassrooms = async () => {
@@ -136,6 +140,54 @@ export default function TeacherDashboard() {
     } catch (err: any) {
       console.error('创建课堂失败', err);
       alert(err.response?.data?.error || '创建课堂失败，请稍后重试');
+    }
+  };
+
+  // 课堂改名：行内编辑保存
+  const saveClassName = async () => {
+    if (!active) return;
+    const name = nameDraft.trim();
+    if (!name) {
+      alert('请填写课堂名称');
+      return;
+    }
+    if (name === active.name) {
+      setEditingName(false);
+      return;
+    }
+    try {
+      const res = await api.put(`/classrooms/${active.id}`, { name });
+      const updated = res.data as Classroom;
+      setActive(updated);
+      setClassrooms((prev) => prev.map((c) => (c.id === updated.id ? { ...c, name: updated.name } : c)));
+      setEditingName(false);
+    } catch (err: any) {
+      console.error('课堂改名失败', err);
+      alert(err.response?.data?.error || '课堂改名失败，请稍后重试');
+    }
+  };
+
+  // 删除课堂：级联删除文献、讨论、笔记与全部学生容器，不可恢复
+  const deleteClassroom = async () => {
+    if (!active || deletingClass) return;
+    const ok = confirm(
+      `确定删除课堂「${active.name}」？\n\n该课堂的文献、讨论记录、学生笔记、分组和全部学生 AI 工作台容器都会被永久删除，且无法恢复。`,
+    );
+    if (!ok) return;
+    setDeletingClass(true);
+    try {
+      await api.delete(`/classrooms/${active.id}`);
+      setActive(null);
+      setDocuments([]);
+      setGroups([]);
+      setUnassigned([]);
+      setWorkspaces(null);
+      await loadClassrooms();
+    } catch (err: any) {
+      console.error('删除课堂失败', err);
+      alert(err.response?.data?.error || '删除课堂失败，请稍后重试');
+    } finally {
+      setDeletingClass(false);
     }
   };
 
@@ -368,8 +420,50 @@ export default function TeacherDashboard() {
             <>
               {/* 课堂头部 */}
               <div className="flex items-center justify-between rounded-2xl border border-ink-900/5 bg-white p-6 shadow-soft">
-                <div>
-                  <h1 className="text-2xl font-bold text-ink-900">{active.name}</h1>
+                <div className="min-w-0">
+                  {editingName ? (
+                    <div className="flex items-center gap-2">
+                      <input
+                        autoFocus
+                        value={nameDraft}
+                        onChange={(e) => setNameDraft(e.target.value)}
+                        onKeyDown={(e) => {
+                          if (e.key === 'Enter') saveClassName();
+                          if (e.key === 'Escape') setEditingName(false);
+                        }}
+                        className="rounded-lg border border-brand-500 px-3 py-1.5 text-2xl font-bold text-ink-900 outline-none"
+                        maxLength={60}
+                      />
+                      <button
+                        onClick={saveClassName}
+                        className="flex h-8 w-8 items-center justify-center rounded-lg bg-brand-500 text-white hover:bg-brand-600"
+                        title="保存名称"
+                      >
+                        <Check size={15} />
+                      </button>
+                      <button
+                        onClick={() => setEditingName(false)}
+                        className="flex h-8 w-8 items-center justify-center rounded-lg border border-ink-900/10 text-ink-500 hover:bg-ink-900/5"
+                        title="取消"
+                      >
+                        <Plus size={15} className="rotate-45" />
+                      </button>
+                    </div>
+                  ) : (
+                    <h1 className="flex items-center gap-2 text-2xl font-bold text-ink-900">
+                      <span className="truncate">{active.name}</span>
+                      <button
+                        onClick={() => {
+                          setNameDraft(active.name);
+                          setEditingName(true);
+                        }}
+                        title="修改课堂名称"
+                        className="shrink-0 rounded-lg p-1.5 text-ink-400 transition-colors hover:bg-brand-50 hover:text-brand-600"
+                      >
+                        <Pencil size={15} />
+                      </button>
+                    </h1>
+                  )}
                   <div className="mt-2 flex items-center gap-3 text-sm text-ink-500">
                     <span>课堂码</span>
                     <button
@@ -382,12 +476,22 @@ export default function TeacherDashboard() {
                     <span>· {totalStudents} 名学生 · {groups.length} 组</span>
                   </div>
                 </div>
-                <button
-                  onClick={() => navigate(`/teacher/${active.id}/analytics`)}
-                  className="flex items-center gap-2 rounded-xl bg-gradient-to-r from-brand-500 to-violet-500 px-5 py-3 font-semibold text-white shadow-glass transition-all hover:shadow-lg active:scale-95"
-                >
-                  <BarChart3 size={18} /> 分析看板
-                </button>
+                <div className="flex shrink-0 items-center gap-2">
+                  <button
+                    onClick={deleteClassroom}
+                    disabled={deletingClass}
+                    title="删除课堂"
+                    className="flex h-10 w-10 items-center justify-center rounded-xl border border-red-200 text-red-500 transition-colors hover:bg-red-50 disabled:opacity-50"
+                  >
+                    {deletingClass ? <Loader2 size={16} className="animate-spin" /> : <Trash2 size={16} />}
+                  </button>
+                  <button
+                    onClick={() => navigate(`/teacher/${active.id}/analytics`)}
+                    className="flex items-center gap-2 rounded-xl bg-gradient-to-r from-brand-500 to-violet-500 px-5 py-3 font-semibold text-white shadow-glass transition-all hover:shadow-lg active:scale-95"
+                  >
+                    <BarChart3 size={18} /> 分析看板
+                  </button>
+                </div>
               </div>
 
               {/* 文献管理 */}

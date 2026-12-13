@@ -439,6 +439,17 @@ export async function removeWorkspace(workspaceId: string): Promise<void> {
   await prisma.workspace.delete({ where: { id: ws.id } });
 }
 
+// 教师删除课堂时：销毁该课堂全部学生容器（DB 记录随 Classroom 级联删除）
+export async function removeClassroomContainers(classroomId: string): Promise<void> {
+  const list = await prisma.workspace.findMany({
+    where: { classroomId },
+    select: { containerName: true },
+  });
+  for (const ws of list) {
+    await docker(['rm', '-f', ws.containerName]).catch(() => undefined);
+  }
+}
+
 // 容器的真实运行状态（docker 视角）。DB 状态可能因服务器重启/容器异常而与实际情况不符
 export interface ContainerRuntime {
   exists: boolean;

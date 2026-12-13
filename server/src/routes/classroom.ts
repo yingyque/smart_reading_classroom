@@ -1,7 +1,10 @@
 import { Router, Response } from 'express';
+import fs from 'fs';
+import path from 'path';
 import { prisma } from '../lib/prisma';
 import { authRequired, roleRequired, AuthedRequest } from '../middleware/auth';
-import { ensureWorkspace } from '../services/containerService';
+import { config } from '../config/env';
+import { ensureWorkspace, removeClassroomContainers } from '../services/containerService';
 
 const router = Router();
 
@@ -264,6 +267,84 @@ router.post('/:id/groups/move', authRequired, roleRequired('TEACHER'), async (re
     }
   });
   return res.json(await groupingState(classroomId));
+});
+
+// 教师修改课堂名称
+router.put('/:id', authRequired, roleRequired('TEACHER'), async (req: AuthedRequest, res: Response) => {
+  const name = typeof req.body?.name === 'string' ? req.body.name.trim() : '';
+  if (!name) return res.status(400).json({ error: '请填写课堂名称' });
+  if (name.length > 60) return res.status(400).json({ error: '课堂名称不能超过 60 字' });
+
+  const classroom = await prisma.classroom.findUnique({ where: { id: req.params.id } });
+  if (!classroom) return res.status(404).json({ error: '课堂不存在' });
+  if (classroom.teacherId !== req.user!.id) {
+    return res.status(403).json({ error: '无权操作此课堂' });
+  }
+  const updated = await prisma.classroom.update({
+    where: { id: classroom.id },
+    data: { name },
+  });
+  return res.json(updated);
+});
+
+// 教师删除课堂：销毁全部学生工作台容器、清理磁盘文件（文献 + 聊天附件）、级联删除关联数据
+// 注意 AiUsage.classroomId 无外键关联（不会级联），需手动删除
+router.delete('/:id', authRequired, roleRequired('TEACHER'), async (req: AuthedRequest, res: Response) => {
+  const classroom = await prisma.classroom.findUnique({ where: { id: req.params.id } });
+  if (!classroom) return res.status(404).json({ error: '课堂不存在' });
+  if (classroom.teacherId !== req.user!.id) {
+    return res.status(403).json({ error: '无权操作此课堂' });
+  }
+
+  // 1. 先取磁盘文件路径与消息附件（记录删除后查不到了）
+  const [docs, messages] = await Promise.all([
+    prisma.document.findMany({
+      where: { classroomId: classroom.id },
+      select: { filePath: true },
+    }),
+    prisma.message.findMany({
+      where: { classroomId: classroom.id },
+      select: { filePath: true, attachments: true },
+    }),
+  ]);
+
+  // 2. 销毁学生容器（失败不阻断，孤儿容器可按容器名清理）
+  await removeClassroomContainers(classroom.id).catch((err) => {
+    console.error('[classroom] 销毁学生容器失败:', (err as Error).message);
+  });
+
+  // 3. 删除数据库记录（Workspace/Group/GroupMember/Document/Message/Note 随 Classroom 级联）
+  await prisma.$transaction([
+    prisma.aiUsage.deleteMany({ where: { classroomId: classroom.id } }),
+    prisma.classroom.delete({ where: { id: classroom.id } }),
+  ]);
+
+  // 4. 磁盘文件清理（DB 已删，失败只记日志）：文献 + 聊天附件（去重）
+  const chatDir = path.join(config.uploadDir, 'chat');
+  const chatFiles = new Set<string>();
+  for (const m of messages) {
+    if (m.filePath) chatFiles.add(m.filePath);
+    const atts = m.attachments;
+    if (Array.isArray(atts)) {
+      for (const a of atts) {
+        const p = (a as { path?: unknown }).path;
+        if (typeof p === 'string' && p) chatFiles.add(p);
+      }
+    }
+  }
+  const unlinkQuiet = (p: string) =>
+    fs.promises.unlink(p).catch((err) => {
+      console.error('[classroom] 删除文件失败:', p, (err as Error).message);
+    });
+  for (const d of docs) unlinkQuiet(d.filePath);
+  for (const name of chatFiles) {
+    // 附件仅存文件名，需拼接到聊天附件目录；防路径穿越
+    if (!name.includes('/') && !name.includes('\\')) {
+      unlinkQuiet(path.join(chatDir, name));
+    }
+  }
+
+  return res.json({ ok: true });
 });
 
 // 课堂详情（含分组名单与未分组学生）—教师用
