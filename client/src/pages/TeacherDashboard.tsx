@@ -514,6 +514,17 @@ export default function TeacherDashboard() {
                       >
                         <Pencil size={15} />
                       </button>
+                      <button
+                        onClick={() => {
+                          setDeleteDraft('');
+                          setConfirmDelete(true);
+                        }}
+                        disabled={deletingClass}
+                        title="删除课堂"
+                        className="shrink-0 rounded-lg p-1.5 text-ink-400 transition-colors hover:bg-red-50 hover:text-red-500 disabled:opacity-50"
+                      >
+                        {deletingClass ? <Loader2 size={15} className="animate-spin" /> : <Trash2 size={15} />}
+                      </button>
                     </h1>
                   )}
                   <div className="mt-2 flex items-center gap-3 text-sm text-ink-500">
@@ -529,17 +540,6 @@ export default function TeacherDashboard() {
                   </div>
                 </div>
                 <div className="flex shrink-0 items-center gap-2">
-                  <button
-                    onClick={() => {
-                      setDeleteDraft('');
-                      setConfirmDelete(true);
-                    }}
-                    disabled={deletingClass}
-                    title="删除课堂"
-                    className="flex h-10 w-10 items-center justify-center rounded-xl border border-red-200 text-red-500 transition-colors hover:bg-red-50 disabled:opacity-50"
-                  >
-                    {deletingClass ? <Loader2 size={16} className="animate-spin" /> : <Trash2 size={16} />}
-                  </button>
                   <button
                     onClick={() => navigate(`/teacher/${active.id}/analytics`)}
                     className="flex items-center gap-2 rounded-xl bg-gradient-to-r from-brand-500 to-violet-500 px-5 py-3 font-semibold text-white shadow-glass transition-all hover:shadow-lg active:scale-95"
