@@ -111,7 +111,7 @@ export interface NoteItem {
   documentId: string | null;
   documentTitle: string | null;
   content: string;
-  kind?: 'text' | 'highlight' | 'underline';
+  kind?: 'text' | 'highlight' | 'underline' | 'remark';
   quote?: string | null;
   page?: number | null;
   rects?: string | null;

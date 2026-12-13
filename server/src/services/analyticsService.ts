@@ -38,7 +38,10 @@ function tokenize(text: string): string[] {
   const words = tokenizeRaw(text);
   return words
     .map((w) => w.trim().toLowerCase())
-    .filter((w) => w.length > 1 && !STOPWORDS.has(w) && !/^[\d\W_]+$/.test(w));
+    // \W 在 JS 正则里等于 [^a-zA-Z0-9_]，中文属于 \W，旧写法 /^[\d\W_]+$/
+    // 会把纯中文词全部过滤掉，导致词云只剩英文。改用 Unicode 属性：只要含任意
+    // 文字的字母（含中日韩）就保留，纯数字/纯标点仍然丢弃。
+    .filter((w) => w.length > 1 && !STOPWORDS.has(w) && /\p{L}/u.test(w));
 }
 
 function tokenizeRaw(text: string): string[] {

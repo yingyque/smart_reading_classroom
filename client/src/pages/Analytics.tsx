@@ -68,7 +68,13 @@ function downloadNotesCsv(filename: string, rows: NoteLogItem[]) {
         new Date(n.updatedAt).toLocaleString('zh-CN', { hour12: false }),
         n.studentName,
         n.documentTitle ?? '',
-        n.kind === 'highlight' ? '文献高亮' : n.kind === 'underline' ? '文献划线' : '普通笔记',
+        n.kind === 'highlight'
+          ? '文献高亮'
+          : n.kind === 'underline'
+            ? '文献划线'
+            : n.kind === 'remark'
+              ? '文献备注'
+              : '普通笔记',
         n.quote ?? '',
         n.page != null ? String(n.page) : '',
         n.color ?? '',
@@ -536,12 +542,14 @@ function StudentNotesModal({
                   {n.updatedAt !== n.createdAt && <span className="ml-1 italic">已编辑</span>}
                 </span>
               </div>
-              {(n.kind === 'highlight' || n.kind === 'underline') && (
+              {(n.kind === 'highlight' || n.kind === 'underline' || n.kind === 'remark') && (
                 <blockquote
                   className={`mb-1.5 rounded-r-lg border-l-4 px-2.5 py-1.5 text-sm leading-relaxed ${
                     n.kind === 'underline'
                       ? 'border-slate-300 bg-slate-50 text-ink-900'
-                      : HL_QUOTE_STYLE[n.color || 'yellow'] ?? HL_QUOTE_STYLE.yellow
+                      : n.kind === 'remark'
+                        ? 'border-dashed border-amber-400 bg-amber-50 text-amber-900'
+                        : HL_QUOTE_STYLE[n.color || 'yellow'] ?? HL_QUOTE_STYLE.yellow
                   }`}
                 >
                   <span

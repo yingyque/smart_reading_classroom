@@ -107,14 +107,18 @@ router.post('/:classroomId', authRequired, async (req: AuthedRequest, res: Respo
   };
   const isHighlight = kind === 'highlight';
   const isUnderline = kind === 'underline';
-  const isAnnotation = isHighlight || isUnderline; // 高亮/划线：以 quote 为正文，content 是可空的评论
-  // 普通笔记必须有内容；标注类笔记 content 允许为空（以 quote 为正文）
+  const isRemark = kind === 'remark';
+  const isAnnotation = isHighlight || isUnderline || isRemark; // 高亮/划线/备注：以 quote 为正文，content 是评论（备注的 content 必填）
+  // 普通笔记必须有内容；标注类笔记 content 允许为空（以 quote 为正文）；备注的 content 就是备注本身、必填
   if (!isAnnotation && (typeof content !== 'string' || !content.trim())) {
     return res.status(400).json({ error: '笔记内容不能为空' });
   }
+  if (isRemark && (typeof content !== 'string' || !content.trim())) {
+    return res.status(400).json({ error: '备注内容不能为空' });
+  }
   if (isAnnotation) {
     if (typeof quote !== 'string' || !quote.trim()) {
-      return res.status(400).json({ error: isHighlight ? '高亮内容不能为空' : '划线内容不能为空' });
+      return res.status(400).json({ error: isHighlight ? '高亮内容不能为空' : isUnderline ? '划线内容不能为空' : '备注内容不能为空' });
     }
     if (typeof documentId !== 'string') {
       return res.status(400).json({ error: isHighlight ? '高亮必须关联文献' : '划线必须关联文献' });
@@ -147,7 +151,7 @@ router.post('/:classroomId', authRequired, async (req: AuthedRequest, res: Respo
       userId: req.user!.id,
       documentId: typeof documentId === 'string' ? documentId : null,
       content: typeof content === 'string' ? content.trim() : '',
-      kind: isHighlight ? 'highlight' : isUnderline ? 'underline' : 'text',
+      kind: isHighlight ? 'highlight' : isUnderline ? 'underline' : isRemark ? 'remark' : 'text',
       quote: isAnnotation ? (quote as string).trim() : null,
       page: isAnnotation ? (page as number) : null,
       rects: isAnnotation ? (rects as string) : null,
@@ -168,7 +172,8 @@ router.put('/:classroomId/:noteId', authRequired, async (req: AuthedRequest, res
   if (note.userId !== req.user!.id) {
     return res.status(403).json({ error: '只能修改自己的笔记' });
   }
-  if (typeof content !== 'string' || (note.kind === 'text' && !content.trim())) {
+  // 普通笔记与备注的内容不能清空（备注的 content 就是备注本身）；高亮/划线的 content 是评论、允许清空
+  if (typeof content !== 'string' || ((note.kind === 'text' || note.kind === 'remark') && !content.trim())) {
     return res.status(400).json({ error: '笔记内容不能为空' });
   }
   await prisma.note.update({

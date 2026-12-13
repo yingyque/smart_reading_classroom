@@ -20,12 +20,37 @@ export default function ReadingRoom() {
   const [documents, setDocuments] = useState<DocumentLite[]>([]);
   const [activeDocId, setActiveDocId] = useState<string | null>(null);
   const [docMenuOpen, setDocMenuOpen] = useState(false);
+  const [groupMenuOpen, setGroupMenuOpen] = useState(false);
+  const groupMenuRef = useRef<HTMLDivElement>(null);
+  // 组员名单展开时，点击页面空白处收起
+  useEffect(() => {
+    if (!groupMenuOpen) return;
+    const onDown = (e: MouseEvent) => {
+      if (!groupMenuRef.current?.contains(e.target as Node)) setGroupMenuOpen(false);
+    };
+    document.addEventListener('mousedown', onDown);
+    return () => document.removeEventListener('mousedown', onDown);
+  }, [groupMenuOpen]);
   const [settingsOpen, setSettingsOpen] = useState(false);
   // 右侧面板：小组讨论 / AI 讨论 / 学习笔记
   const [asideTab, setAsideTab] = useState<'peer' | 'ai' | 'note'>('peer');
   // 笔记版本号：阅读器新增高亮 / 笔记面板增删改后递增，双方向刷新
   const [noteTick, setNoteTick] = useState(0);
   const bumpNotes = () => setNoteTick((t) => t + 1);
+  // 三个标签（小组讨论/AI 讨论/学习笔记）的输入草稿统一持有：
+  // 切换标签时组件卸载重挂，草稿也不丢、互不串扰
+  const [tabDrafts, setTabDrafts] = useState<{ peer: string; ai: string; note: string }>({
+    peer: '',
+    ai: '',
+    note: '',
+  });
+
+  // 多选转发：把拼好的聊天记录追加进 AI 讨论草稿并切到 AI 标签
+  // （已有草稿时追加而非覆盖，学生可在记录后接着写自己的问题）
+  const forwardToAi = (text: string) => {
+    setTabDrafts((d) => ({ ...d, ai: d.ai.trim() ? `${d.ai}\n\n${text}` : text }));
+    setAsideTab('ai');
+  };
   const [loading, setLoading] = useState(true);
   const socket = useMemo(() => getSocket(), []);
   // 被引用提醒跳转：定位到被引用的消息（小组讨论标签）
@@ -204,7 +229,40 @@ export default function ReadingRoom() {
           </div>
         </div>
         <div className="flex items-center gap-3 text-sm text-ink-500">
-          <span className="rounded-full bg-teal-500/10 px-3 py-1 font-medium text-teal-500">{group.name}</span>
+          {/* 组号胶囊：点击查看组员名单 */}
+          <div className="relative" ref={groupMenuRef}>
+            <button
+              onClick={() => setGroupMenuOpen((v) => !v)}
+              title="点击查看组员名单"
+              className="flex items-center gap-1 rounded-full bg-teal-500/10 px-3 py-1 font-medium text-teal-500 transition-colors hover:bg-teal-500/20"
+            >
+              {group.name}
+              <ChevronDown size={13} className={cn('transition-transform', groupMenuOpen && 'rotate-180')} />
+            </button>
+            {groupMenuOpen && (
+              <div className="absolute right-0 top-9 z-20 w-56 rounded-xl border border-ink-900/5 bg-white p-3 shadow-soft">
+                <p className="mb-2 text-xs font-semibold text-ink-500">
+                  组员名单（{group.members.length} 人）
+                </p>
+                <div className="flex flex-wrap gap-1.5">
+                  {group.members.map((m) => (
+                    <span
+                      key={m.id}
+                      className={`rounded-full px-2.5 py-0.5 text-sm ${
+                        m.userId === user?.id
+                          ? 'bg-brand-500/10 font-semibold text-brand-600'
+                          : 'bg-ink-900/5 text-ink-700'
+                      }`}
+                    >
+                      {m.user.name}
+                      {m.userId === user?.id ? '（我）' : ''}
+                    </span>
+                  ))}
+                  {!group.members.length && <span className="text-xs text-ink-500">暂无组员</span>}
+                </div>
+              </div>
+            )}
+          </div>
           <span>{user?.name}</span>
           <button
             onClick={() => setSettingsOpen(true)}
@@ -289,6 +347,8 @@ export default function ReadingRoom() {
                   documents={documents}
                   refreshKey={noteTick}
                   onNotesChanged={bumpNotes}
+                  draft={tabDrafts.note}
+                  onDraftChange={(v) => setTabDrafts((d) => ({ ...d, note: v }))}
                 />
               )
             ) : (
@@ -300,6 +360,9 @@ export default function ReadingRoom() {
                   documentId={activeDocId}
                   me={user}
                   tab={asideTab === 'ai' ? 'AI' : 'PEER'}
+                  draft={asideTab === 'ai' ? tabDrafts.ai : tabDrafts.peer}
+                  onDraftChange={(v) => setTabDrafts((d) => ({ ...d, [asideTab === 'ai' ? 'ai' : 'peer']: v }))}
+                  onForwardToAi={forwardToAi}
                   jumpToMessageId={jumpToMessageId}
                   onJumpDone={() => setJumpToMessageId(null)}
                 />

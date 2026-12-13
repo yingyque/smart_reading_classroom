@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState, type ChangeEvent, type DragEvent, type MouseEvent as ReactMouseEvent } from 'react';
-import { Send, Bot, Users, Loader2, Paperclip, FileText, X, Quote, Copy, Undo2, Smile } from 'lucide-react';
+import { Send, Bot, Users, Loader2, Paperclip, FileText, X, Quote, Copy, Undo2, Smile, Check, ListChecks } from 'lucide-react';
 import { Socket } from 'socket.io-client';
 import { api, getToken } from '../lib/api';
 import { API_PREFIX } from '../lib/config';
@@ -129,18 +129,23 @@ interface Props {
   me: User;
   /** 当前展示的消息类型，由 ReadingRoom 顶部三标签控制 */
   tab: MessageType;
+  /** 当前标签的输入草稿（由 ReadingRoom 统一持有，切标签/卸载不丢） */
+  draft: string;
+  /** 草稿变化回调 */
+  onDraftChange: (v: string) => void;
   /** 被引用提醒跳转：需要定位到的消息 id */
   jumpToMessageId?: string | null;
   /** 定位完成后回调（清除外部状态） */
   onJumpDone?: () => void;
+  /** 多选转发：把拼接好的聊天记录写入 AI 讨论草稿并切到 AI 标签（由 ReadingRoom 实现） */
+  onForwardToAi?: (text: string) => void;
 }
 
-export default function DiscussionPanel({ socket, classroomId, groupId, documentId, me, tab, jumpToMessageId, onJumpDone }: Props) {
+export default function DiscussionPanel({ socket, classroomId, groupId, documentId, me, tab, draft, onDraftChange, jumpToMessageId, onJumpDone, onForwardToAi }: Props) {
   const [messages, setMessages] = useState<ChatMessage[]>([]);
-  // 两标签独立草稿：小组讨论与 AI 讨论切换时互不串扰，各写各的
-  const [drafts, setDrafts] = useState<Record<MessageType, string>>({ PEER: '', AI: '' });
-  const input = drafts[tab];
-  const setInput = (v: string) => setDrafts((d) => ({ ...d, [tab]: v }));
+  // 输入草稿由 ReadingRoom 统一持有：小组/AI/学习笔记三标签互切（组件卸载重挂）都不丢
+  const input = draft;
+  const setInput = onDraftChange;
   const [aiTyping, setAiTyping] = useState(false);
   // 排队位次（null = 不在排队）：全班并发高时 AI 请求进全局队列，显示位次
   const [queuePos, setQueuePos] = useState<number | null>(null);
@@ -383,10 +388,82 @@ export default function DiscussionPanel({ socket, classroomId, groupId, document
     if (saved != null) el.scrollTop = saved;
   }, [tab, groupId, loading]);
 
-  // 切换标签（小组/AI）时清除引用：AI 讨论不支持引用
+  // ===== 多选转发（微信式）：右键消息进入，勾选多条后合并转发到 AI 讨论 =====
+  const [selectMode, setSelectMode] = useState(false);
+  const [selectedIds, setSelectedIds] = useState<Set<string>>(new Set());
+
+  // 切换标签（小组/AI）时退出多选模式：引用清除 + 多选状态复位
   useEffect(() => {
     setQuoting(null);
+    setSelectMode(false);
+    setSelectedIds(new Set());
   }, [tab]);
+
+  // 多选模式下按 Esc 退出
+  useEffect(() => {
+    if (!selectMode) return;
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        setSelectMode(false);
+        setSelectedIds(new Set());
+      }
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [selectMode]);
+
+  // 进入多选模式（右键菜单「多选」）：默认勾选触发菜单的那条
+  const enterSelectMode = (msg: ChatMessage) => {
+    setSelectMode(true);
+    setSelectedIds(new Set([msg.id]));
+    setCtxMenu(null);
+  };
+
+  const toggleSelect = (id: string) => {
+    setSelectedIds((prev) => {
+      const next = new Set(prev);
+      if (next.has(id)) next.delete(id);
+      else next.add(id);
+      return next;
+    });
+  };
+
+  // 当前标签下可转发的消息（排除已撤回的）
+  const selectableMessages = () => shown.filter((m) => !m.recalledAt);
+
+  // 全选 / 取消全选
+  const selectAll = () => {
+    const all = selectableMessages();
+    setSelectedIds((prev) => (prev.size === all.length ? new Set() : new Set(all.map((m) => m.id))));
+  };
+
+  // 把勾选的消息按时间顺序拼成聊天记录，写入 AI 讨论草稿（由 ReadingRoom 切标签）
+  const forwardSelectedToAi = () => {
+    const sel = selectableMessages()
+      .filter((m) => selectedIds.has(m.id))
+      .sort((a, b) => a.createdAt.localeCompare(b.createdAt));
+    if (!sel.length) return;
+    const lines = sel.map((m) => {
+      let body = (m.content || '').trim();
+      const files = m.attachments?.length
+        ? m.attachments
+        : m.filePath
+          ? [{ path: m.filePath, origName: m.fileOrigName }]
+          : [];
+      const attachLabel = files
+        .map((f) => (isImageFileName(f.path) ? '[图片]' : `[文件] ${f.origName ?? ''}`))
+        .join(' ');
+      if (attachLabel) body = body ? `${body} ${attachLabel}` : attachLabel;
+      return `${m.isAiReply ? 'AI 助手' : m.senderName}：${body}`;
+    });
+    const title = tab === 'PEER' ? '小组讨论记录' : 'AI 讨论记录';
+    const transcript = `【${title}】\n${lines.join('\n')}\n\n请结合以上聊天记录：`;
+    onForwardToAi?.(transcript);
+    setSelectMode(false);
+    setSelectedIds(new Set());
+  };
+
+  // 消息表情回应（微信式：同一表情再点一次取消）
 
   // 上传聊天附件（粘贴 / 拖拽 / 附件按钮共用；图片与文档统一走 /chat/file，一次最多 5 个）
   const uploadFiles = async (files: File[]) => {
@@ -632,6 +709,9 @@ export default function DiscussionPanel({ socket, classroomId, groupId, document
               canRecall={canRecallMsg(m, me.id)}
               reEditDraft={m.senderId === me.id && !m.isAiReply ? recalledDrafts[m.id] : undefined}
               fontPx={fontPx}
+              selectMode={selectMode && !m.recalledAt}
+              selected={selectedIds.has(m.id)}
+              onToggleSelect={toggleSelect}
               onQuote={setQuoting}
               onRecall={recall}
               onReEdit={reEdit}
@@ -661,11 +741,43 @@ export default function DiscussionPanel({ socket, classroomId, groupId, document
         )}
       </div>
 
-      {/* 输入区（支持拖拽附件进来） */}
-      <div className="border-t border-ink-900/5 p-3">
+      {/* 多选模式底部操作栏（微信式）：替代输入区 */}
+      {selectMode ? (
+        <div className="flex items-center gap-2 border-t border-ink-900/5 bg-white px-3 py-3">
+          <button
+            onClick={() => {
+              setSelectMode(false);
+              setSelectedIds(new Set());
+            }}
+            className="rounded-lg px-2.5 py-1.5 text-sm text-ink-500 transition-colors hover:bg-ink-900/5 hover:text-ink-900"
+          >
+            取消
+          </button>
+          <button
+            onClick={selectAll}
+            className="rounded-lg px-2.5 py-1.5 text-sm text-ink-700 transition-colors hover:bg-ink-900/5"
+          >
+            {selectableMessages().length > 0 && selectedIds.size === selectableMessages().length ? '取消全选' : '全选'}
+          </button>
+          <span className="min-w-0 flex-1 text-center text-xs text-ink-500">
+            已选 {selectedIds.size} 条{selectedIds.size > 0 ? '，点击消息可勾选/取消' : '，点击消息勾选'}
+          </span>
+          <button
+            onClick={forwardSelectedToAi}
+            disabled={selectedIds.size === 0}
+            className={cn(
+              'flex items-center gap-1.5 rounded-lg px-3 py-1.5 text-sm font-medium text-white transition-all active:scale-95 disabled:opacity-40',
+              'bg-violet-500 hover:brightness-110',
+            )}
+          >
+            <Bot size={14} /> 转发到AI讨论
+          </button>
+        </div>
+      ) : (
+        // 输入区（支持拖拽附件进来）
+        <div className="border-t border-ink-900/5 p-3">
         <div
-          onDragOver={onDragOver}
-          onDragLeave={onDragLeave}
+          onDragOver={onDragOver}          onDragLeave={onDragLeave}
           onDrop={onDrop}
           className={cn(
             'relative rounded-xl border p-2',
@@ -859,6 +971,7 @@ export default function DiscussionPanel({ socket, classroomId, groupId, document
           </div>
         </div>
       </div>
+      )}
 
       {/* 右键/双指点击消息的操作菜单：快捷表情回应 / 引用 / 复制 / 撤回 */}
       {ctxMenu && (
@@ -906,6 +1019,17 @@ export default function DiscussionPanel({ socket, classroomId, groupId, document
             <Copy size={13} className="text-ink-500" />
             {ctxMenu.selectedText ? '复制选中文字' : '复制'}
           </button>
+          {!ctxMenu.msg.recalledAt && (
+            <button
+              onClick={(e) => {
+                e.stopPropagation();
+                enterSelectMode(ctxMenu.msg);
+              }}
+              className="flex w-full items-center gap-2 px-3 py-1.5 text-left text-sm text-ink-900 hover:bg-ink-900/5"
+            >
+              <ListChecks size={13} className="text-brand-500" /> 多选
+            </button>
+          )}
           {canRecallMsg(ctxMenu.msg, me.id) && (
             <button
               onClick={(e) => {
@@ -933,6 +1057,9 @@ function Bubble({
   canRecall,
   reEditDraft,
   fontPx,
+  selectMode,
+  selected,
+  onToggleSelect,
   onQuote,
   onRecall,
   onReEdit,
@@ -952,6 +1079,11 @@ function Bubble({
   reEditDraft?: string;
   /** 聊天字号（设置里三档可调，立即生效） */
   fontPx: number;
+  /** 多选转发模式：整条消息可点击勾选，内部交互（图片/引用跳转等）禁用 */
+  selectMode: boolean;
+  /** 多选模式下是否已勾选 */
+  selected: boolean;
+  onToggleSelect: (id: string) => void;
   onQuote: (m: ChatMessage) => void;
   onRecall: (m: ChatMessage) => void;
   onReEdit: (id: string) => void;
@@ -1001,10 +1133,24 @@ function Bubble({
   return (
     <div
       id={`msg-${msg.id}`}
-      className={cn('group flex animate-fade-in-up flex-col', mine ? 'items-end' : 'items-start')}
-      onContextMenu={(e) => onContextMenu(e, msg)}
+      className={cn('group flex animate-fade-in-up flex-col', mine ? 'items-end' : 'items-start', selectMode && 'cursor-pointer')}
+      onClick={selectMode ? () => onToggleSelect(msg.id) : undefined}
+      onContextMenu={(e) => {
+        if (selectMode) return;
+        onContextMenu(e, msg);
+      }}
     >
       <div className="mb-0.5 flex items-center gap-1.5 px-1 text-xs text-ink-500">
+        {selectMode && (
+          <span
+            className={cn(
+              'flex h-4 w-4 shrink-0 items-center justify-center rounded-full border transition-colors',
+              selected ? 'border-brand-500 bg-brand-500 text-white' : 'border-ink-900/25 bg-white',
+            )}
+          >
+            {selected && <Check size={10} strokeWidth={3} />}
+          </span>
+        )}
         {isAi && <Bot size={12} className="text-violet-500" />}
         <span>{msg.senderName}</span>
         <span className="opacity-60">{new Date(msg.createdAt).toLocaleTimeString('zh-CN', { hour: '2-digit', minute: '2-digit' })}</span>
@@ -1031,6 +1177,8 @@ function Bubble({
         style={{ fontSize: fontPx }}
         className={cn(
           'max-w-[85%] rounded-2xl px-3.5 py-2 leading-relaxed',
+          selectMode && selected && 'ring-2 ring-brand-400',
+          selectMode && 'pointer-events-none',
           isAi
             ? 'rounded-tl-sm bg-violet-500/10 text-ink-900'
             : mine
@@ -1109,7 +1257,7 @@ function Bubble({
       </div>
       {/* 表情回应胶囊（微信式：点一下加上/取消自己的同款回应，悬停看名单） */}
       {reactionGroups.length > 0 && (
-        <div className={cn('mt-0.5 flex flex-wrap gap-1 px-1', mine ? 'justify-end' : 'justify-start')}>
+        <div className={cn('mt-0.5 flex flex-wrap gap-1 px-1', mine ? 'justify-end' : 'justify-start', selectMode && 'pointer-events-none')}>
           {reactionGroups.map((g) => (
             <button
               key={g.emoji}

@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
-import { Loader2, FileText, AlertTriangle, ExternalLink, RotateCw, Search, X, ChevronUp, ChevronDown, Trash2, Underline, Download } from 'lucide-react';
+import { Loader2, FileText, AlertTriangle, ExternalLink, RotateCw, Search, X, ChevronUp, ChevronDown, Trash2, Underline, Download, StickyNote, Check } from 'lucide-react';
 import { api, getToken } from '../lib/api';
 import { API_PREFIX } from '../lib/config';
 import { DocumentDetail, NoteItem } from '../types';
@@ -95,7 +95,7 @@ export default function DocumentViewer({ docId, classroomId, notesVersion, onNot
           // 组员标注在笔记面板互见即可；PDF 页面上只画本人的（避免无法区分归属）
           (res.data as NoteItem[]).filter(
             (n) =>
-              (n.kind === 'highlight' || n.kind === 'underline') &&
+              (n.kind === 'highlight' || n.kind === 'underline' || n.kind === 'remark') &&
               n.documentId === docId &&
               n.mine !== false,
           ),
@@ -138,13 +138,18 @@ export default function DocumentViewer({ docId, classroomId, notesVersion, onNot
     };
   }, [doc?.fileType, docId, reloadKey]);
 
-  // 选中文本 → 选色高亮 / 划线 → 保存为标注笔记（评论可在笔记面板后补）
-  const saveHighlight = async (sel: SelectionPopup, kind: 'highlight' | 'underline', color: string | null) => {
+  // 选中文本 → 选色高亮 / 划线 / 备注 → 保存为标注笔记（高亮划线的评论可在笔记面板后补）
+  const saveHighlight = async (
+    sel: SelectionPopup,
+    kind: 'highlight' | 'underline' | 'remark',
+    color: string | null,
+    remarkText?: string,
+  ) => {
     try {
       await api.post(`/notes/${classroomId}`, {
         kind,
         documentId: docId,
-        content: '',
+        content: kind === 'remark' ? (remarkText ?? '') : '',
         quote: sel.quote,
         page: sel.page,
         rects: JSON.stringify(sel.rects),
@@ -315,7 +320,7 @@ interface PdfPagesProps {
   fallbackUrl: string;
   onRetry: () => void;
   highlights: NoteItem[];
-  onHighlight: (sel: SelectionPopup, kind: 'highlight' | 'underline', color: string | null) => Promise<boolean>;
+  onHighlight: (sel: SelectionPopup, kind: 'highlight' | 'underline' | 'remark', color: string | null, remarkText?: string) => Promise<boolean>;
   onRemoveHighlight: (noteId: string) => Promise<boolean>;
 }
 
@@ -336,13 +341,17 @@ function PdfPages({ data, fallbackUrl, onRetry, highlights, onHighlight, onRemov
   const [selPopup, setSelPopup] = useState<SelectionPopup | null>(null);
   const [saving, setSaving] = useState(false);
 
-  // ---- 取消标注状态：点击已保存的高亮/划线矩形后弹出 ----
+  // ---- 备注输入状态：选中后点「备注」，先写下想法再保存 ----
+  const [remarkDraft, setRemarkDraft] = useState<{ sel: SelectionPopup; text: string } | null>(null);
+
+  // ---- 取消标注状态：点击已保存的高亮/划线/备注矩形后弹出 ----
   const [removePopup, setRemovePopup] = useState<{
     x: number;
     y: number;
     noteId: string;
     quote: string;
-    kind: 'highlight' | 'underline';
+    content?: string;
+    kind: 'highlight' | 'underline' | 'remark';
   } | null>(null);
   const [removing, setRemoving] = useState(false);
 
@@ -384,21 +393,29 @@ function PdfPages({ data, fallbackUrl, onRetry, highlights, onHighlight, onRemov
         } catch {
           continue;
         }
-        // 划线：透明框只画底部红线；高亮：整块半透明底色
+        // 划线：透明框只画底部红线；高亮：整块半透明底色；备注：琥珀虚线框 + 末矩形右上角「注」角标
         const cls =
           hl.kind === 'underline'
             ? 'pdf-underline-rect'
-            : `pdf-highlight-rect ${HL_COLOR_CLASS[hl.color || 'yellow'] ?? HL_COLOR_CLASS.yellow}`;
-        for (const r of rects) {
+            : hl.kind === 'remark'
+              ? 'pdf-remark-rect'
+              : `pdf-highlight-rect ${HL_COLOR_CLASS[hl.color || 'yellow'] ?? HL_COLOR_CLASS.yellow}`;
+        rects.forEach((r, i) => {
           const div = document.createElement('div');
-          // 定位规则（absolute/pointer-events）在 .pdf-highlight-rect / .pdf-underline-rect
+          // 定位规则（absolute/pointer-events）在 .pdf-highlight-rect / .pdf-underline-rect / .pdf-remark-rect
           div.className = cls;
           div.style.left = `${r.x * 100}%`;
           div.style.top = `${r.y * 100}%`;
           div.style.width = `${r.w * 100}%`;
           div.style.height = `${r.h * 100}%`;
+          if (hl.kind === 'remark' && i === rects.length - 1) {
+            const mark = document.createElement('span');
+            mark.className = 'pdf-remark-marker';
+            mark.textContent = '注';
+            div.appendChild(mark);
+          }
           layer.appendChild(div);
-        }
+        });
       }
       // 查找命中（当前项加深）
       hitsRef.current.forEach((hit, hitIdx) => {
@@ -742,12 +759,14 @@ function PdfPages({ data, fallbackUrl, onRetry, highlights, onHighlight, onRemov
     const onScroll = () => {
       setSelPopup(null);
       setRemovePopup(null);
+      setRemarkDraft(null);
     };
     container.addEventListener('scroll', onScroll, true);
     const onKey = (e: KeyboardEvent) => {
       if (e.key === 'Escape') {
         setSelPopup(null);
         setRemovePopup(null);
+        setRemarkDraft(null);
       }
     };
     document.addEventListener('keydown', onKey);
@@ -781,6 +800,27 @@ function PdfPages({ data, fallbackUrl, onRetry, highlights, onHighlight, onRemov
     if (ok) {
       window.getSelection()?.removeAllRanges();
       setSelPopup(null);
+    }
+  };
+
+  // 点击备注按钮：快照选区信息，弹出输入框当场写下想法
+  const startRemark = () => {
+    if (!selPopup || saving) return;
+    setRemarkDraft({ sel: selPopup, text: '' });
+    setSelPopup(null);
+  };
+
+  // 保存备注：content 即备注文字，保存后句子旁出现琥珀虚线框 +「注」角标
+  const saveRemark = async () => {
+    if (!remarkDraft || saving) return;
+    const text = remarkDraft.text.trim();
+    if (!text) return;
+    setSaving(true);
+    const ok = await onHighlight(remarkDraft.sel, 'remark', null, text);
+    setSaving(false);
+    if (ok) {
+      window.getSelection()?.removeAllRanges();
+      setRemarkDraft(null);
     }
   };
 
@@ -830,7 +870,8 @@ function PdfPages({ data, fallbackUrl, onRetry, highlights, onHighlight, onRemov
         y: Math.min(e.clientY + 8, window.innerHeight - 60),
         noteId: hit.id,
         quote: (hit.quote || '').replace(/\s+/g, ' ').slice(0, 60),
-        kind: hit.kind === 'underline' ? 'underline' : 'highlight',
+        content: hit.content,
+        kind: hit.kind === 'underline' ? 'underline' : hit.kind === 'remark' ? 'remark' : 'highlight',
       });
     };
 
@@ -909,14 +950,13 @@ function PdfPages({ data, fallbackUrl, onRetry, highlights, onHighlight, onRemov
       {/* 页面容器（1350 = 900×1.5，PDF 放大 1.5 倍；窄屏自动填满可用宽度） */}
       <div ref={containerRef} className="mx-auto max-w-[1350px] px-2 py-3" />
 
-      {/* 选中文字后的高亮色板 */}
-      {selPopup && (
+      {/* 选中文字后的高亮色板（备注输入时隐藏） */}
+      {selPopup && !remarkDraft && (
         <div
           className="fixed z-50 flex items-center gap-2 rounded-xl border border-ink-900/10 bg-white px-2.5 py-2 shadow-lg"
           style={{ left: selPopup.x, top: selPopup.y }}
           onMouseDown={(e) => e.preventDefault()}
         >
-          <span className="text-xs text-ink-500">标注</span>
           {HL_COLORS.map((c) => (
             <button
               key={c.key}
@@ -936,27 +976,95 @@ function PdfPages({ data, fallbackUrl, onRetry, highlights, onHighlight, onRemov
           >
             <Underline size={13} strokeWidth={2.5} />
           </button>
+          <button
+            disabled={saving}
+            onClick={startRemark}
+            title="备注（写下你的想法）"
+            className="flex h-5 w-5 items-center justify-center rounded-full border border-ink-900/10 text-amber-500 transition-transform hover:scale-110 active:scale-95 disabled:opacity-40"
+          >
+            <StickyNote size={13} strokeWidth={2.5} />
+          </button>
           {saving && <Loader2 size={12} className="animate-spin text-ink-400" />}
         </div>
       )}
 
-      {/* 点击已有高亮后的取消弹窗 */}
+      {/* 备注输入弹窗：选中句子后当场记录想法 */}
+      {remarkDraft && (
+        <div
+          className="fixed z-50 w-64 rounded-xl border border-ink-900/10 bg-white p-2.5 shadow-lg"
+          style={{
+            left: Math.min(remarkDraft.sel.x, window.innerWidth - 270),
+            top: Math.min(remarkDraft.sel.y, window.innerHeight - 190),
+          }}
+        >
+          <p className="mb-1.5 line-clamp-2 text-xs text-ink-400" title={remarkDraft.sel.quote}>
+            「{remarkDraft.sel.quote}」
+          </p>
+          <textarea
+            autoFocus
+            rows={3}
+            value={remarkDraft.text}
+            onChange={(e) => setRemarkDraft({ ...remarkDraft, text: e.target.value })}
+            onKeyDown={(e) => {
+              if (e.key === 'Escape') {
+                e.stopPropagation();
+                setRemarkDraft(null);
+              }
+              if ((e.ctrlKey || e.metaKey) && e.key === 'Enter') {
+                e.preventDefault();
+                void saveRemark();
+              }
+            }}
+            placeholder="写下你此刻的想法…"
+            className="w-full resize-none rounded-lg border border-ink-900/10 bg-[#f7f8fa] px-2 py-1.5 text-sm text-ink-900 outline-none placeholder:text-ink-500/50 focus:border-amber-500"
+          />
+          <div className="mt-1.5 flex items-center justify-between">
+            <span className="text-[10px] text-ink-400">Ctrl+Enter 保存</span>
+            <div className="flex gap-1.5">
+              <button
+                onClick={() => setRemarkDraft(null)}
+                className="rounded-lg px-2 py-1 text-xs font-medium text-ink-500 hover:bg-ink-900/5"
+              >
+                取消
+              </button>
+              <button
+                onClick={() => void saveRemark()}
+                disabled={saving || !remarkDraft.text.trim()}
+                className="flex items-center gap-1 rounded-lg bg-amber-500 px-2.5 py-1 text-xs font-medium text-white hover:bg-amber-600 disabled:opacity-40"
+              >
+                {saving ? <Loader2 size={12} className="animate-spin" /> : <Check size={12} />} 保存备注
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* 点击已有标注后的取消弹窗 */}
       {removePopup && (
         <div
           className="fixed z-50 flex items-center gap-2 rounded-xl border border-ink-900/10 bg-white px-2.5 py-2 shadow-lg"
           style={{ left: removePopup.x, top: removePopup.y }}
           onMouseDown={(e) => e.preventDefault()}
         >
-          <span className="max-w-[150px] truncate text-xs text-ink-500" title={removePopup.quote}>
-            {removePopup.quote}
-          </span>
+          {removePopup.kind === 'remark' ? (
+            <p
+              className="max-w-[240px] whitespace-pre-wrap break-words text-xs text-ink-900"
+              title={removePopup.quote}
+            >
+              {removePopup.content}
+            </p>
+          ) : (
+            <span className="max-w-[150px] truncate text-xs text-ink-500" title={removePopup.quote}>
+              {removePopup.quote}
+            </span>
+          )}
           <button
             onClick={() => void confirmRemove()}
             disabled={removing}
             className="flex shrink-0 items-center gap-1 rounded-lg bg-red-50 px-2 py-1 text-xs font-medium text-red-500 transition-colors hover:bg-red-100 disabled:opacity-40"
           >
             {removing ? <Loader2 size={12} className="animate-spin" /> : <Trash2 size={12} />}
-            {removePopup.kind === 'underline' ? '取消划线' : '取消高亮'}
+            {removePopup.kind === 'underline' ? '取消划线' : removePopup.kind === 'remark' ? '取消备注' : '取消高亮'}
           </button>
           <button
             onClick={() => setRemovePopup(null)}

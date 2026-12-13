@@ -15,6 +15,10 @@ interface Props {
   refreshKey?: number;
   /** 本面板增删改笔记后通知外部（阅读器高亮同步刷新） */
   onNotesChanged?: () => void;
+  /** 输入框草稿（由 ReadingRoom 统一持有，切标签/卸载不丢） */
+  draft: string;
+  /** 草稿变化回调 */
+  onDraftChange: (v: string) => void;
 }
 
 // 高亮颜色 → 引用块样式（左边框 + 底色，浅色系与 PDF 高亮一致；教师端 Analytics 复用）
@@ -29,19 +33,25 @@ export const HL_QUOTE_STYLE: Record<string, string> = {
 // 划线笔记的引用块样式（左侧灰边 + 原文红色下划线，与 PDF 中的红线呼应）
 const UNDERLINE_QUOTE_STYLE = 'border-slate-300 bg-slate-50 text-ink-900';
 
-// 标注类笔记（高亮/划线）：以 quote 为正文，content 是可空的评论
-const isAnnotation = (n: NoteItem) => n.kind === 'highlight' || n.kind === 'underline';
+// 备注笔记的引用块样式（琥珀虚线边 + 底色，与 PDF 中的备注虚线框呼应）
+const REMARK_QUOTE_STYLE = 'border-dashed border-amber-400 bg-amber-50 text-amber-900';
 
-// 标注引用块：高亮按颜色着底色；划线用灰底 + 原文红色下划线（与 PDF 中的红线呼应）
+// 标注类笔记（高亮/划线/备注）：以 quote 为正文，content 是评论（备注的 content 是备注本身、必填）
+const isAnnotation = (n: NoteItem) => n.kind === 'highlight' || n.kind === 'underline' || n.kind === 'remark';
+
+// 标注引用块：高亮按颜色着底色；划线用灰底 + 原文红色下划线；备注用琥珀虚线框
 function NoteQuote({ n }: { n: NoteItem }) {
   const isUnderline = n.kind === 'underline';
+  const isRemark = n.kind === 'remark';
   return (
     <blockquote
       className={cn(
         'rounded-r-lg border-l-4 px-2.5 py-1.5 text-sm leading-relaxed',
         isUnderline
           ? UNDERLINE_QUOTE_STYLE
-          : HL_QUOTE_STYLE[n.color || 'yellow'] ?? HL_QUOTE_STYLE.yellow,
+          : isRemark
+            ? REMARK_QUOTE_STYLE
+            : HL_QUOTE_STYLE[n.color || 'yellow'] ?? HL_QUOTE_STYLE.yellow,
       )}
     >
       <span className={isUnderline ? 'underline decoration-red-500 decoration-2 underline-offset-2' : undefined}>
@@ -57,9 +67,11 @@ function NoteQuote({ n }: { n: NoteItem }) {
 }
 
 // 学生学习笔记面板：本人笔记可编辑，同小组组员笔记只读互见
-export default function NotePanel({ classroomId, documentId, documents, refreshKey, onNotesChanged }: Props) {
+export default function NotePanel({ classroomId, documentId, documents, refreshKey, onNotesChanged, draft, onDraftChange }: Props) {
   const [notes, setNotes] = useState<NoteItem[]>([]);
-  const [input, setInput] = useState('');
+  // 输入草稿由 ReadingRoom 统一持有：切到讨论标签（组件卸载）也不丢
+  const input = draft;
+  const setInput = onDraftChange;
   const [loading, setLoading] = useState(true);
   const [busy, setBusy] = useState(false);
   const [editingId, setEditingId] = useState<string | null>(null);
@@ -148,9 +160,10 @@ export default function NotePanel({ classroomId, documentId, documents, refreshK
   const saveEdit = async () => {
     if (!editingId || busy) return;
     const content = editInput.trim();
-    // 普通笔记内容不能为空；标注类笔记的 content 是评论、允许清空
+    // 普通笔记与备注内容不能为空；高亮/划线笔记的 content 是评论、允许清空
     const editing = notes.find((n) => n.id === editingId);
     if (editing && !isAnnotation(editing) && !content) return;
+    if (editing && editing.kind === 'remark' && !content) return;
     setBusy(true);
     try {
       await api.put(`/notes/${classroomId}/${editingId}`, { content });
@@ -189,7 +202,13 @@ export default function NotePanel({ classroomId, documentId, documents, refreshK
           new Date(n.createdAt).toLocaleString('zh-CN', { hour12: false }),
           new Date(n.updatedAt).toLocaleString('zh-CN', { hour12: false }),
           n.documentTitle ?? '',
-          n.kind === 'highlight' ? '文献高亮' : n.kind === 'underline' ? '文献划线' : '普通笔记',
+          n.kind === 'highlight'
+            ? '文献高亮'
+            : n.kind === 'underline'
+              ? '文献划线'
+              : n.kind === 'remark'
+                ? '文献备注'
+                : '普通笔记',
           n.quote ?? '',
           n.page != null ? String(n.page) : '',
           n.color ?? '',
@@ -293,7 +312,7 @@ export default function NotePanel({ classroomId, documentId, documents, refreshK
                     onChange={(e) => setEditInput(e.target.value)}
                     rows={1}
                     autoFocus
-                    placeholder={isAnnotation(n) ? '补充评论（可留空）…' : undefined}
+                    placeholder={n.kind === 'remark' ? '修改备注内容…' : isAnnotation(n) ? '补充评论（可留空）…' : undefined}
                     className="max-h-72 min-h-[36px] w-full resize-none overflow-y-auto rounded-lg border border-ink-900/10 bg-white px-2.5 py-2 text-sm text-ink-900 outline-none transition-[height] duration-150 ease-out focus:border-brand-500"
                   />
                   <div className="flex justify-end gap-2">
@@ -305,7 +324,10 @@ export default function NotePanel({ classroomId, documentId, documents, refreshK
                     </button>
                     <button
                       onClick={saveEdit}
-                      disabled={busy || (!isAnnotation(n) && !editInput.trim())}
+                      disabled={
+                        busy ||
+                        (n.kind !== 'highlight' && n.kind !== 'underline' && !editInput.trim())
+                      }
                       className="flex items-center gap-1 rounded-lg bg-brand-500 px-2.5 py-1 text-xs font-medium text-white hover:bg-brand-600 disabled:opacity-40"
                     >
                       <Check size={13} /> 保存

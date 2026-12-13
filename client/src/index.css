@@ -92,6 +92,34 @@ body {
   border-bottom: 2px solid rgba(220, 38, 38, 0.85);
 }
 
+/* PDF 备注标注：琥珀色半透明底 + 虚线边框（与普通黄色高亮区分） */
+.pdf-remark-rect {
+  position: absolute;
+  pointer-events: none;
+  border-radius: 2px;
+  background: rgba(251, 191, 36, 0.18);
+  border: 1px dashed rgba(217, 119, 6, 0.55);
+}
+
+/* 备注角标：挂在备注选区最后一个矩形的右上角，提示此处有想法记录 */
+.pdf-remark-marker {
+  position: absolute;
+  right: -7px;
+  top: -7px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 14px;
+  height: 14px;
+  border-radius: 9999px;
+  background: #f59e0b;
+  color: #fff;
+  font-size: 9px;
+  line-height: 1;
+  box-shadow: 0 1px 2px rgba(0, 0, 0, 0.25);
+  pointer-events: none;
+}
+
 /* 聊天引用跳转定位：原消息短暂闪烁提示 */
 @keyframes msg-quote-flash-kf {
   0% { background: rgba(59, 130, 246, 0.25); }
