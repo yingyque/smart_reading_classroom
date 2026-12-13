@@ -61,6 +61,8 @@ export default function TeacherDashboard() {
   const [editingName, setEditingName] = useState(false); // 课堂名行内编辑
   const [nameDraft, setNameDraft] = useState('');
   const [deletingClass, setDeletingClass] = useState(false);
+  const [confirmDelete, setConfirmDelete] = useState(false); // 删除确认模态框
+  const [deleteDraft, setDeleteDraft] = useState(''); // 二次确认输入的课堂名
   const fileRef = useRef<HTMLInputElement>(null);
 
   const loadClassrooms = async () => {
@@ -168,15 +170,14 @@ export default function TeacherDashboard() {
   };
 
   // 删除课堂：级联删除文献、讨论、笔记与全部学生容器，不可恢复
+  // 二次确认：需在模态框中输入课堂名完全一致才可执行
   const deleteClassroom = async () => {
     if (!active || deletingClass) return;
-    const ok = confirm(
-      `确定删除课堂「${active.name}」？\n\n该课堂的文献、讨论记录、学生笔记、分组和全部学生 AI 工作台容器都会被永久删除，且无法恢复。`,
-    );
-    if (!ok) return;
     setDeletingClass(true);
     try {
       await api.delete(`/classrooms/${active.id}`);
+      setConfirmDelete(false);
+      setDeleteDraft('');
       setActive(null);
       setDocuments([]);
       setGroups([]);
@@ -478,7 +479,10 @@ export default function TeacherDashboard() {
                 </div>
                 <div className="flex shrink-0 items-center gap-2">
                   <button
-                    onClick={deleteClassroom}
+                    onClick={() => {
+                      setDeleteDraft('');
+                      setConfirmDelete(true);
+                    }}
                     disabled={deletingClass}
                     title="删除课堂"
                     className="flex h-10 w-10 items-center justify-center rounded-xl border border-red-200 text-red-500 transition-colors hover:bg-red-50 disabled:opacity-50"
@@ -782,6 +786,58 @@ export default function TeacherDashboard() {
           )}
         </main>
       </div>
+
+      {/* 删除课堂二次确认：需输入课堂名完全一致才可删除 */}
+      {confirmDelete && active && (
+        <div
+          className="fixed inset-0 z-50 flex items-center justify-center bg-ink-900/40 p-4 backdrop-blur-sm"
+          onClick={() => !deletingClass && setConfirmDelete(false)}
+        >
+          <div
+            className="w-full max-w-md rounded-2xl border border-red-100 bg-white p-6 shadow-xl"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <h3 className="flex items-center gap-2 text-lg font-bold text-ink-900">
+              <Trash2 size={18} className="text-red-500" /> 删除课堂
+            </h3>
+            <p className="mt-3 text-sm leading-relaxed text-ink-600">
+              即将删除课堂<strong className="text-ink-900">「{active.name}」</strong>，其文献、讨论记录、学生笔记、分组和全部学生
+              AI 工作台容器都会被<strong className="text-red-500">永久删除，无法恢复</strong>。
+            </p>
+            <p className="mt-3 text-sm text-ink-500">
+              请输入课堂名 <code className="rounded bg-ink-900/5 px-1.5 py-0.5 font-semibold text-ink-900">{active.name}</code> 以确认：
+            </p>
+            <input
+              autoFocus
+              value={deleteDraft}
+              onChange={(e) => setDeleteDraft(e.target.value)}
+              onKeyDown={(e) => {
+                if (e.key === 'Escape' && !deletingClass) setConfirmDelete(false);
+                if (e.key === 'Enter' && deleteDraft === active.name && !deletingClass) deleteClassroom();
+              }}
+              placeholder={active.name}
+              className="mt-2 w-full rounded-lg border border-ink-900/10 px-3 py-2 text-sm outline-none focus:border-red-400"
+            />
+            <div className="mt-4 flex justify-end gap-2">
+              <button
+                onClick={() => setConfirmDelete(false)}
+                disabled={deletingClass}
+                className="rounded-lg border border-ink-900/10 px-4 py-2 text-sm font-medium text-ink-600 transition hover:bg-ink-900/5 disabled:opacity-50"
+              >
+                取消
+              </button>
+              <button
+                onClick={deleteClassroom}
+                disabled={deletingClass || deleteDraft !== active.name}
+                className="flex items-center gap-1.5 rounded-lg bg-red-500 px-4 py-2 text-sm font-semibold text-white transition hover:bg-red-600 disabled:cursor-not-allowed disabled:opacity-40"
+              >
+                {deletingClass && <Loader2 size={14} className="animate-spin" />}
+                永久删除
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
     </div>
   );
 }
