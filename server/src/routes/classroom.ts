@@ -48,20 +48,61 @@ router.post('/', authRequired, roleRequired('TEACHER'), async (req: AuthedReques
   }
 
   const classroom = await prisma.classroom.create({
-    data: { name, code, teacherId: req.user!.id },
+    data: { name, code, teacherId: req.user!.id, order: 0 },
   });
-  return res.json(classroom);
+  // 排到该教师课堂列表最后（order = max + 1）
+  const maxOrder = await prisma.classroom.findFirst({
+    where: { teacherId: req.user!.id },
+    orderBy: { order: 'desc' },
+    select: { order: true },
+  });
+  const last = await prisma.classroom.update({
+    where: { id: classroom.id },
+    data: { order: (maxOrder?.order ?? -1) + 1 },
+  });
+  return res.json(last);
 });
 
-// 教师查看自己的课堂列表
+// 教师查看自己的课堂列表（手动排序优先，其次创建时间倒序）
 router.get('/mine', authRequired, roleRequired('TEACHER'), async (req: AuthedRequest, res: Response) => {
   const classrooms = await prisma.classroom.findMany({
     where: { teacherId: req.user!.id },
-    orderBy: { createdAt: 'desc' },
+    orderBy: [{ order: 'asc' }, { createdAt: 'desc' }],
     include: { _count: { select: { groups: true, documents: true } } },
   });
   return res.json(classrooms);
 });
+
+// 教师手动排序侧栏课堂：接收完整顺序的课堂 id 数组
+router.post(
+  '/reorder',
+  authRequired,
+  roleRequired('TEACHER'),
+  async (req: AuthedRequest, res: Response) => {
+    const { orderedIds } = req.body as { orderedIds?: unknown };
+    if (
+      !Array.isArray(orderedIds) ||
+      orderedIds.length === 0 ||
+      orderedIds.some((id) => typeof id !== 'string')
+    ) {
+      return res.status(400).json({ error: '参数错误' });
+    }
+    const mine = await prisma.classroom.findMany({
+      where: { teacherId: req.user!.id },
+      select: { id: true },
+    });
+    const mineIds = new Set(mine.map((c) => c.id));
+    if (orderedIds.length !== mine.length || orderedIds.some((id) => !mineIds.has(id as string))) {
+      return res.status(400).json({ error: '课堂列表已变化，请刷新后重试' });
+    }
+    await prisma.$transaction(
+      (orderedIds as string[]).map((id, i) =>
+        prisma.classroom.update({ where: { id }, data: { order: i } }),
+      ),
+    );
+    return res.json({ ok: true });
+  },
+);
 
 // 学生查看自己已加入的课堂列表（GroupMember ∪ Workspace 去重，与分组口径一致）
 // 注意：必须注册在 GET /:id 之前，否则 'joined' 会被当作 :id 吞掉

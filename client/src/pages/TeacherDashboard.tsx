@@ -63,6 +63,8 @@ export default function TeacherDashboard() {
   const [deletingClass, setDeletingClass] = useState(false);
   const [confirmDelete, setConfirmDelete] = useState(false); // 删除确认模态框
   const [deleteDraft, setDeleteDraft] = useState(''); // 二次确认输入的课堂名
+  const [classDragId, setClassDragId] = useState<string | null>(null); // 侧栏课堂拖拽排序中
+  const [classDropTarget, setClassDropTarget] = useState<string | null>(null);
   const fileRef = useRef<HTMLInputElement>(null);
 
   const loadClassrooms = async () => {
@@ -142,6 +144,26 @@ export default function TeacherDashboard() {
     } catch (err: any) {
       console.error('创建课堂失败', err);
       alert(err.response?.data?.error || '创建课堂失败，请稍后重试');
+    }
+  };
+
+  // 侧栏课堂拖拽排序：把 dragId 课堂移动到 targetId 的位置（乐观更新，失败回滚）
+  const reorderClassrooms = async (dragId: string, targetId: string) => {
+    if (dragId === targetId) return;
+    const old = classrooms;
+    const from = old.findIndex((c) => c.id === dragId);
+    const to = old.findIndex((c) => c.id === targetId);
+    if (from < 0 || to < 0) return;
+    const next = [...old];
+    const [moved] = next.splice(from, 1);
+    next.splice(to, 0, moved);
+    setClassrooms(next);
+    try {
+      await api.post('/classrooms/reorder', { orderedIds: next.map((c) => c.id) });
+    } catch (err: any) {
+      console.error('课堂排序失败', err);
+      setClassrooms(old);
+      alert(err.response?.data?.error || '课堂排序失败');
     }
   };
 
@@ -395,16 +417,45 @@ export default function TeacherDashboard() {
             </div>
             <div className="space-y-1">
               {classrooms.map((c) => (
-                <button
+                <div
                   key={c.id}
+                  draggable={classrooms.length > 1}
+                  onDragStart={(e) => {
+                    e.dataTransfer.setData('text/plain', c.id);
+                    e.dataTransfer.effectAllowed = 'move';
+                    setClassDragId(c.id);
+                  }}
+                  onDragEnd={() => {
+                    setClassDragId(null);
+                    setClassDropTarget(null);
+                  }}
+                  onDragOver={(e) => {
+                    e.preventDefault();
+                    setClassDropTarget(c.id);
+                  }}
+                  onDragLeave={() => setClassDropTarget((t) => (t === c.id ? null : t))}
+                  onDrop={(e) => {
+                    e.preventDefault();
+                    const dragId = e.dataTransfer.getData('text/plain') || classDragId;
+                    setClassDragId(null);
+                    setClassDropTarget(null);
+                    if (dragId) reorderClassrooms(dragId, c.id);
+                  }}
                   onClick={() => selectClass(c)}
-                  className={`flex w-full items-center justify-between rounded-lg px-3 py-2 text-left text-sm transition-all ${
-                    active?.id === c.id ? 'bg-brand-50 font-semibold text-brand-600' : 'text-ink-900 hover:bg-ink-900/5'
-                  }`}
+                  className={`flex w-full cursor-pointer items-center rounded-lg px-3 py-2 text-left text-sm transition-all ${
+                    active?.id === c.id
+                      ? 'bg-brand-50 font-semibold text-brand-600'
+                      : 'text-ink-900 hover:bg-ink-900/5'
+                  } ${classDragId === c.id ? 'opacity-50' : ''} ${
+                    classDropTarget === c.id && classDragId !== c.id ? 'ring-2 ring-brand-500/40' : ''
+                  } ${classrooms.length > 1 ? 'cursor-grab active:cursor-grabbing' : ''}`}
                 >
-                  <span className="truncate">{c.name}</span>
-                  <span className="ml-2 shrink-0 text-xs text-ink-500">{c.code}</span>
-                </button>
+                  {classrooms.length > 1 && (
+                    <GripVertical size={14} className="shrink-0 text-ink-400" />
+                  )}
+                  <span className="ml-1 truncate">{c.name}</span>
+                  <span className="ml-2 shrink-0 text-xs font-normal text-ink-500">{c.code}</span>
+                </div>
               ))}
               {!classrooms.length && <p className="px-2 py-4 text-center text-sm text-ink-500">还没有课堂，先新建一个</p>}
             </div>

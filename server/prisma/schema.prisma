@@ -39,6 +39,7 @@ model Classroom {
   code      String   @unique // 课堂码，学生凭此加入
   teacherId String
   groupCount Int     @default(0)
+  order     Int      @default(0) // 教师端侧栏手动排序序号（越小越靠前）
   createdAt DateTime @default(now())
 
   teacher   User       @relation("TeacherClassrooms", fields: [teacherId], references: [id])
