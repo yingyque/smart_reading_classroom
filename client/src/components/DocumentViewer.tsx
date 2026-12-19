@@ -599,7 +599,10 @@ function PdfPages({ data, fallbackUrl, onRetry, highlights, onHighlight, onRemov
       if (raf) return;
       raf = requestAnimationFrame(() => {
         raf = 0;
-        const anchor = container.getBoundingClientRect().top + 60;
+        // 锚点 = 滚动视口顶 + 60px。必须用滚动容器（overflow-auto，位置固定），
+        // 不能用页面容器 container——它会随内容滚出视口，top 变成大负数导致永远算出第 1 页
+        const scroller = container.closest('.overflow-auto');
+        const anchor = (scroller ? scroller.getBoundingClientRect().top : 0) + 60;
         let page = 1;
         for (let i = 0; i < holdersRef.current.length; i++) {
           const h = holdersRef.current[i];
