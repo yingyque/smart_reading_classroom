@@ -24,6 +24,7 @@ import { api } from '../lib/api';
 import { getSocket } from '../lib/socket';
 import { useAuth } from '../context/AuthContext';
 import { csvCell, localDateStr, saveCsv } from '../lib/csv';
+import { SPEAK_TIER_META, tierTitle } from '../lib/speakTier';
 import { AnalyticsResult, InteractionLogItem, QuestionLogItem, NoteLogItem } from '../types';
 import WordCloudPanel from '../components/charts/WordCloudPanel';
 import ActivityTimeline from '../components/charts/ActivityTimeline';
@@ -430,6 +431,7 @@ export default function Analytics() {
                     <th className="px-3 py-2 font-medium">排名</th>
                     <th className="px-3 py-2 font-medium">姓名</th>
                     <th className="px-3 py-2 font-medium">小组</th>
+                    <th className="px-3 py-2 font-medium">发言层级</th>
                     <th className="px-3 py-2 font-medium text-right">小组发言</th>
                     <th className="px-3 py-2 font-medium text-right">AI 提问</th>
                     <th className="px-3 py-2 font-medium text-right">学习笔记</th>
@@ -450,6 +452,14 @@ export default function Analytics() {
                       </td>
                       <td className="px-3 py-2 font-medium text-ink-900">{p.name}</td>
                       <td className="px-3 py-2 text-ink-500">{p.groupName}</td>
+                      <td className="px-3 py-2">
+                        <span
+                          title={tierTitle(p.tier, p.peer)}
+                          className={`inline-block whitespace-nowrap rounded-full px-2 py-0.5 text-[11px] font-medium ${SPEAK_TIER_META[p.tier].badge}`}
+                        >
+                          {SPEAK_TIER_META[p.tier].label}
+                        </span>
+                      </td>
                       <td className="px-3 py-2 text-right text-brand-600">{p.peer}</td>
                       <td className="px-3 py-2 text-right text-violet-500">{p.ai}</td>
                       <td className="px-3 py-2 text-right text-emerald-600">{p.notes}</td>
@@ -458,7 +468,7 @@ export default function Analytics() {
                   ))}
                   {!(data?.personalProfiles ?? []).length && (
                     <tr>
-                      <td colSpan={7} className="px-3 py-8 text-center text-ink-500">
+                      <td colSpan={8} className="px-3 py-8 text-center text-ink-500">
                         暂无学生发言数据
                       </td>
                     </tr>

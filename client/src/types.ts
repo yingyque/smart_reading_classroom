@@ -141,6 +141,17 @@ export interface GroupCompareItem {
   notes: number;
 }
 
+// 发言层级：按课堂内小组讨论发言数百分位分档（silent = 未发言）
+export type SpeakTier = 'top15' | 'top15_40' | 'top40_60' | 'top60_90' | 'bottom10' | 'silent';
+
+// 发言层级条目（教师分组管理页用，含未分组学生）
+export interface SpeakTierItem {
+  userId: string;
+  name: string;
+  count: number;
+  tier: SpeakTier;
+}
+
 export interface PersonalProfileItem {
   userId: string;
   name: string;
@@ -148,6 +159,7 @@ export interface PersonalProfileItem {
   peer: number;
   ai: number;
   notes: number;
+  tier: SpeakTier;
 }
 
 export interface TimelineItem {

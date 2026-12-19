@@ -21,7 +21,8 @@ import {
 } from 'lucide-react';
 import { api } from '../lib/api';
 import { useAuth } from '../context/AuthContext';
-import { Classroom, DocumentLite, Group } from '../types';
+import { SPEAK_TIER_META, tierTitle } from '../lib/speakTier';
+import { Classroom, DocumentLite, Group, SpeakTier, SpeakTierItem } from '../types';
 
 interface WorkspaceContainer {
   id: string;
@@ -65,6 +66,8 @@ export default function TeacherDashboard() {
   const [deleteDraft, setDeleteDraft] = useState(''); // 二次确认输入的课堂名
   const [classDragId, setClassDragId] = useState<string | null>(null); // 侧栏课堂拖拽排序中
   const [classDropTarget, setClassDropTarget] = useState<string | null>(null);
+  // 发言层级标签（userId → 条目）：分组管理学生卡片上的色点，供分组参考
+  const [speakTiers, setSpeakTiers] = useState<Record<string, SpeakTierItem>>({});
   const fileRef = useRef<HTMLInputElement>(null);
 
   const loadClassrooms = async () => {
@@ -85,16 +88,20 @@ export default function TeacherDashboard() {
 
   const selectClass = async (c: Classroom) => {
     setActive(c);
-    const [docRes, detailRes, wsRes] = await Promise.all([
+    const [docRes, detailRes, wsRes, tierRes] = await Promise.all([
       api.get(`/documents/${c.id}`),
       api.get(`/classrooms/${c.id}`),
       api.get(`/workspaces/${c.id}`).catch(() => null),
+      api.get(`/analytics/${c.id}/speak-tiers`).catch(() => null),
     ]);
     setDocuments(docRes.data);
     setGroups(detailRes.data.groups || []);
     setUnassigned(detailRes.data.unassigned || []);
     setGroupCount(c.groupCount || 4);
     setWorkspaces(wsRes?.data ?? null);
+    setSpeakTiers(
+      Object.fromEntries(((tierRes?.data ?? []) as SpeakTierItem[]).map((t) => [t.userId, t])),
+    );
   };
 
   const refreshWorkspaces = async () => {
@@ -659,6 +666,17 @@ export default function TeacherDashboard() {
                   <span className="text-xs text-ink-500">随机分组会重新分配全部学生；调整分组：拖拽学生卡片，或先点击学生选中、再点击目标分组</span>
                 </div>
 
+                {/* 发言层级图例：学生卡片名字后的色点含义（按课堂内小组讨论发言数分档） */}
+                <div className="mt-2 flex flex-wrap items-center gap-x-3 gap-y-1 text-[11px] text-ink-500">
+                  <span>发言层级（按小组讨论发言数在课堂内分档，供分组参考）：</span>
+                  {(Object.keys(SPEAK_TIER_META) as SpeakTier[]).map((t) => (
+                    <span key={t} className="inline-flex items-center gap-1">
+                      <span className={`inline-block h-1.5 w-1.5 rounded-full ${SPEAK_TIER_META[t].dot}`} />
+                      {SPEAK_TIER_META[t].label}
+                    </span>
+                  ))}
+                </div>
+
                 {/* 未分组学生池（可拖入下方任意组，也可点击选中后点目标组） */}
                 <div
                   onDragOver={(e) => {
@@ -684,6 +702,8 @@ export default function TeacherDashboard() {
                         key={s.id}
                         id={s.id}
                         name={s.name}
+                        tier={speakTiers[s.id]?.tier}
+                        speakCount={speakTiers[s.id]?.count}
                         selected={dragging === s.id}
                         onDragStart={setDragging}
                         onDragEnd={() => setDragging(null)}
@@ -733,6 +753,8 @@ export default function TeacherDashboard() {
                             key={m.userId}
                             id={m.userId}
                             name={m.user.name}
+                            tier={speakTiers[m.userId]?.tier}
+                            speakCount={speakTiers[m.userId]?.count}
                             selected={dragging === m.userId}
                             onDragStart={setDragging}
                             onDragEnd={() => setDragging(null)}
@@ -911,9 +933,12 @@ function StatusDot({ status }: { status: string }) {
 }
 
 // 学生卡片：桌面可拖拽（dataTransfer 携带 userId），触屏可点击选中后点目标组移动
+// tier/count：发言层级色点与发言数（悬停可见），供教师分组时参考
 function StudentChip({
   id,
   name,
+  tier,
+  speakCount,
   selected,
   onDragStart,
   onDragEnd,
@@ -921,11 +946,14 @@ function StudentChip({
 }: {
   id: string;
   name: string;
+  tier?: SpeakTier;
+  speakCount?: number;
   selected: boolean;
   onDragStart: (id: string) => void;
   onDragEnd: () => void;
   onSelect: (id: string) => void;
 }) {
+  const meta = tier ? SPEAK_TIER_META[tier] : null;
   return (
     <span
       draggable
@@ -939,6 +967,7 @@ function StudentChip({
         e.stopPropagation();
         onSelect(id);
       }}
+      title={tier ? tierTitle(tier, speakCount ?? 0) : undefined}
       className={`cursor-grab select-none rounded px-2 py-0.5 text-xs shadow-sm transition-all hover:shadow active:cursor-grabbing ${
         selected
           ? 'bg-brand-50 ring-2 ring-brand-500 font-semibold text-brand-700'
@@ -946,6 +975,7 @@ function StudentChip({
       }`}
     >
       {name}
+      {meta && <span className={`ml-1 inline-block h-1.5 w-1.5 rounded-full align-middle ${meta.dot}`} />}
     </span>
   );
 }

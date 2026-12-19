@@ -1,8 +1,9 @@
 import { Router, Response } from 'express';
 import { prisma } from '../lib/prisma';
-import { authRequired, AuthedRequest } from '../middleware/auth';
-import { buildAnalytics } from '../services/analyticsService';
+import { authRequired, roleRequired, AuthedRequest } from '../middleware/auth';
+import { buildAnalytics, computeSpeakTier } from '../services/analyticsService';
 import { parseChatAttachments, parseChatReactions } from './chat';
+import { SpeakTierItem } from '../types';
 
 const router = Router();
 
@@ -21,6 +22,37 @@ router.get('/:classroomId', authRequired, async (req: AuthedRequest, res: Respon
   cache.set(key, { at: Date.now(), data });
   return res.json(data);
 });
+
+// 发言层级标签（教师分组参考）：课堂全体学生（含未分组）按小组讨论发言数分档。
+// 轻量接口：一次 groupBy 聚合 + 学生名单，分组管理页拖拽分组时随选课堂刷新。
+router.get(
+  '/:classroomId/speak-tiers',
+  authRequired,
+  roleRequired('TEACHER'),
+  async (req: AuthedRequest, res: Response) => {
+    const classroomId = req.params.classroomId;
+    const [grouped, workspaces] = await Promise.all([
+      prisma.message.groupBy({
+        by: ['senderId'],
+        where: { classroomId, type: 'PEER', isAiReply: false },
+        _count: { _all: true },
+      }),
+      prisma.workspace.findMany({
+        where: { classroomId },
+        include: { user: { select: { id: true, name: true } } },
+      }),
+    ]);
+    const countByUser = new Map(grouped.map((g) => [g.senderId, g._count._all]));
+    const speak = (userId: string) => countByUser.get(userId) ?? 0;
+    const speakerTotal = workspaces.filter((w) => speak(w.userId) > 0).length;
+    const items: SpeakTierItem[] = workspaces.map((w) => {
+      const count = speak(w.userId);
+      const greater = workspaces.filter((o) => speak(o.userId) > count).length;
+      return { userId: w.userId, name: w.user.name, count, tier: computeSpeakTier(count, greater, speakerTotal) };
+    });
+    return res.json(items);
+  },
+);
 
 // 某小组历史消息，支持回看。
 // 隐私规则：PEER 小组讨论组内共享；AI 对话属于学生与 AI 的私聊，仅提问者本人可见（教师经 Socket 实时监听）

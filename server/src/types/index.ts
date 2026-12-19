@@ -141,6 +141,20 @@ export interface PersonalProfileItem {
   peer: number;
   ai: number;
   notes: number; // 学习笔记数（含普通笔记/高亮/划线）
+  tier: SpeakTier; // 小组发言层级（按课堂内发言数百分位分档）
+}
+
+// 发言层级：按课堂内小组讨论（PEER）发言数百分位分档，供教师分组参考
+// silent = 未发言（0 条，不参与排名）；其余按「发言数严格大于该生的人数 / 发言学生总数」
+// 划入 top15 / top15_40 / top40_60 / top60_90 / bottom10 五档（并列同名次取同一档）
+export type SpeakTier = 'top15' | 'top15_40' | 'top40_60' | 'top60_90' | 'bottom10' | 'silent';
+
+// 发言层级条目（轻量接口 /analytics/:id/speak-tiers，含未分组学生）
+export interface SpeakTierItem {
+  userId: string;
+  name: string;
+  count: number; // 小组讨论发言条数
+  tier: SpeakTier;
 }
 
 export interface TimelineItem {

@@ -9,9 +9,23 @@ import {
   InteractionNode,
   PersonalProfileItem,
   QuestionLogItem,
+  SpeakTier,
   TimelineItem,
   WordCloudItem,
 } from '../types';
+
+// 发言层级分档：count=该生发言数，greater=发言数严格大于该生的发言学生数，
+// speakerTotal=实际发过言的学生总数。并列名次取同一档（按「严格大于」口径，
+// 并列时取并列组中最靠前的档位）。0 条返回 silent（未发言）。
+export function computeSpeakTier(count: number, greater: number, speakerTotal: number): SpeakTier {
+  if (count <= 0 || speakerTotal <= 0) return 'silent';
+  const p = greater / speakerTotal;
+  if (p < 0.15) return 'top15';
+  if (p < 0.4) return 'top15_40';
+  if (p < 0.6) return 'top40_60';
+  if (p < 0.9) return 'top60_90';
+  return 'bottom10';
+}
 
 // 中文分词：@node-rs/jieba（napi-rs 预编译二进制，兼容容器 GLIBC 2.36）。
 // 原用 nodejieba 的预编译产物要求 GLIBC_2.38，在 Debian 12 容器内调用时才抛错，
@@ -134,6 +148,7 @@ export async function buildAnalytics(classroomId: string): Promise<AnalyticsResu
         peer: uPeer,
         ai: uAi,
         notes: noteCountByUser.get(member.userId) ?? 0,
+        tier: 'silent', // 占位，下方按发言数统一分档覆盖
       });
     }
 
@@ -149,6 +164,13 @@ export async function buildAnalytics(classroomId: string): Promise<AnalyticsResu
   }
 
   const network = buildNetwork(peerMessages, groups);
+
+  // 发言层级：按课堂内小组发言数（peer 列）分档，未发言标 silent
+  const speakers = personalProfiles.filter((p) => p.peer > 0);
+  const speakerTotal = speakers.length;
+  for (const p of personalProfiles) {
+    p.tier = computeSpeakTier(p.peer, speakers.filter((s) => s.peer > p.peer).length, speakerTotal);
+  }
 
   // 提问与 AI 回复配对：消息按时间升序，同一学生同一小组内，
   // 每条 AI 回复归属其之前最近一条尚未配对的提问（单用户提问串行，一一对应）
