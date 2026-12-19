@@ -160,8 +160,14 @@ export default function DiscussionPanel({ socket, classroomId, groupId, document
       size: number;
     }[]
   >([]);
-  // 正在上传的附件数（>0 时回形针转圈、禁止再选）
+  // 正在上传的附件数（>0 时回形针转圈）
   const [uploadCount, setUploadCount] = useState(0);
+  // 待发送附件镜像：上传队列/容量检查里读最新值，避免闭包过期
+  const pendingFilesRef = useRef(pendingFiles);
+  pendingFilesRef.current = pendingFiles;
+  // 上传队列：第一张还在传时又粘贴/拖入/选择了新文件，进队列等传完自动接着传（不再静默丢弃）
+  const uploadQueueRef = useRef<File[]>([]);
+  const uploadingRef = useRef(false);
   // 拖拽附件悬停高亮
   const [dragOver, setDragOver] = useState(false);
   // 正在引用的消息（小组讨论：引用自己或组员说过的话）
@@ -466,62 +472,76 @@ export default function DiscussionPanel({ socket, classroomId, groupId, document
   // 消息表情回应（微信式：同一表情再点一次取消）
 
   // 上传聊天附件（粘贴 / 拖拽 / 附件按钮共用；图片与文档统一走 /chat/file，一次最多 5 个）
-  const uploadFiles = async (files: File[]) => {
-    if (uploadCount > 0) return;
-    const room = MAX_PENDING_FILES - pendingFiles.length;
+  // 队列式：上传中再来新文件不丢弃，排到当前批次后面按顺序依次上传
+  const uploadFiles = (files: File[]) => {
+    const valid = files.filter((file) => {
+      if (!isAllowedFileName(file.name)) {
+        alert(`「${file.name}」不支持：仅支持图片（PNG / JPG / GIF / WebP）与 PDF / Word / PPT / Excel / XMind 文件`);
+        return false;
+      }
+      if (file.size > 50 * 1024 * 1024) {
+        alert(`「${file.name}」超过 50MB，已忽略`);
+        return false;
+      }
+      return true;
+    });
+    if (!valid.length) return;
+    const room = MAX_PENDING_FILES - pendingFilesRef.current.length - uploadQueueRef.current.length;
     if (room <= 0) {
       alert(`一次最多发送 ${MAX_PENDING_FILES} 个文件或图片`);
       return;
     }
-    const list = files.slice(0, room);
-    if (files.length > room) {
-      alert(`一次最多发送 ${MAX_PENDING_FILES} 个文件或图片，已忽略多余的 ${files.length - room} 个`);
+    const list = valid.slice(0, room);
+    if (valid.length > room) {
+      alert(`一次最多发送 ${MAX_PENDING_FILES} 个文件或图片，已忽略多余的 ${valid.length - room} 个`);
     }
-    // 顺序上传：保持选择顺序即发送顺序
-    for (const file of list) {
-      if (!isAllowedFileName(file.name)) {
-        alert(`「${file.name}」不支持：仅支持图片（PNG / JPG / GIF / WebP）与 PDF / Word / PPT / Excel / XMind 文件`);
-        continue;
-      }
-      if (file.size > 50 * 1024 * 1024) {
-        alert(`「${file.name}」超过 50MB，已忽略`);
-        continue;
-      }
-      setUploadCount((n) => n + 1);
+    uploadQueueRef.current.push(...list);
+    setUploadCount((n) => n + list.length);
+    // 已有队列在跑：追加后由它处理
+    if (uploadingRef.current) return;
+    uploadingRef.current = true;
+    void (async () => {
       try {
-        const fd = new FormData();
-        fd.append('file', file);
-        const res = await api.post('/chat/file', fd);
-        const isImage = isImageFileName(file.name);
-        setPendingFiles((prev) => [
-          ...prev,
-          {
-            fileName: res.data.fileName,
-            preview: isImage ? URL.createObjectURL(file) : null,
-            isImage,
-            origName: file.name,
-            size: file.size,
-          },
-        ]);
-      } catch (err: any) {
-        console.error('附件上传失败', err);
-        const status: number | undefined = err.response?.status;
-        const msg: string | undefined = err.response?.data?.error;
-        // nginx（>55m 直接 413）与 multer（>50m 中文报错）都归一成大小限制提醒
-        if (status === 413 || /过大|too large/i.test(String(msg))) {
-          alert(`「${file.name}」过大，单个附件不能超过 50MB`);
-        } else {
-          alert(`「${file.name}」上传失败：${msg || '请稍后重试'}`);
+        while (uploadQueueRef.current.length) {
+          const file = uploadQueueRef.current.shift()!;
+          try {
+            const fd = new FormData();
+            fd.append('file', file);
+            const res = await api.post('/chat/file', fd);
+            const isImage = isImageFileName(file.name);
+            const entry = {
+              fileName: res.data.fileName,
+              preview: isImage ? URL.createObjectURL(file) : null,
+              isImage,
+              origName: file.name,
+              size: file.size,
+            };
+            // ref 同步先行：循环内连续上传时容量检查读到的是最新值
+            pendingFilesRef.current = [...pendingFilesRef.current, entry];
+            setPendingFiles(pendingFilesRef.current);
+          } catch (err: any) {
+            console.error('附件上传失败', err);
+            const status: number | undefined = err.response?.status;
+            const msg: string | undefined = err.response?.data?.error;
+            // nginx（>55m 直接 413）与 multer（>50m 中文报错）都归一成大小限制提醒
+            if (status === 413 || /过大|too large/i.test(String(msg))) {
+              alert(`「${file.name}」过大，单个附件不能超过 50MB`);
+            } else {
+              alert(`「${file.name}」上传失败：${msg || '请稍后重试'}`);
+            }
+          } finally {
+            setUploadCount((n) => n - 1);
+          }
         }
       } finally {
-        setUploadCount((n) => n - 1);
+        uploadingRef.current = false;
       }
-    }
+    })();
   };
 
   const pickFile = (e: ChangeEvent<HTMLInputElement>) => {
     const files = Array.from(e.target.files ?? []);
-    if (files.length) void uploadFiles(files);
+    if (files.length) uploadFiles(files);
     e.target.value = ''; // 允许连续选择同一个
   };
 
@@ -529,7 +549,9 @@ export default function DiscussionPanel({ socket, classroomId, groupId, document
     setPendingFiles((prev) => {
       const f = prev[index];
       if (f?.preview) URL.revokeObjectURL(f.preview);
-      return prev.filter((_, i) => i !== index);
+      const next = prev.filter((_, i) => i !== index);
+      pendingFilesRef.current = next;
+      return next;
     });
   };
 
@@ -552,7 +574,7 @@ export default function DiscussionPanel({ socket, classroomId, groupId, document
     e.preventDefault();
     setDragOver(false);
     const files = Array.from(e.dataTransfer.files).filter((f) => isAllowedFileName(f.name));
-    if (files.length) void uploadFiles(files);
+    if (files.length) uploadFiles(files);
   };
 
   const send = () => {
@@ -578,6 +600,7 @@ export default function DiscussionPanel({ socket, classroomId, groupId, document
     for (const f of files) {
       if (f.preview) URL.revokeObjectURL(f.preview);
     }
+    pendingFilesRef.current = [];
     setPendingFiles([]);
     setQuoting(null);
   };
@@ -905,7 +928,7 @@ export default function DiscussionPanel({ socket, classroomId, groupId, document
                 );
                 if (files.length) {
                   e.preventDefault();
-                  void uploadFiles(files);
+                  uploadFiles(files);
                 }
               }}
               onKeyDown={(e) => {
@@ -944,9 +967,8 @@ export default function DiscussionPanel({ socket, classroomId, groupId, document
             </button>
             <button
               onClick={() => fileInputRef.current?.click()}
-              disabled={uploadCount > 0}
               title="发送图片或文件（一次最多 5 个）"
-              className="flex h-9 w-9 shrink-0 items-center justify-center rounded-lg text-ink-400 transition-colors hover:bg-ink-900/5 hover:text-ink-900 disabled:opacity-40"
+              className="flex h-9 w-9 shrink-0 items-center justify-center rounded-lg text-ink-400 transition-colors hover:bg-ink-900/5 hover:text-ink-900"
             >
               {uploadCount > 0 ? <Loader2 size={16} className="animate-spin" /> : <Paperclip size={16} />}
             </button>
