@@ -331,6 +331,12 @@ function PdfPages({ data, fallbackUrl, onRetry, highlights, onHighlight, onRemov
   const [renderError, setRenderError] = useState('');
   const [progress, setProgress] = useState<{ done: number; total: number } | null>(null);
 
+  // ---- 页码跳转状态 ----
+  const [totalPages, setTotalPages] = useState(0);
+  const [currentPage, setCurrentPage] = useState(1);
+  const [pageInput, setPageInput] = useState('1');
+  const pageInputRef = useRef<HTMLInputElement>(null);
+
   // ---- 查找状态 ----
   const [searchInput, setSearchInput] = useState('');
   const [hits, setHits] = useState<SearchHit[]>([]);
@@ -459,6 +465,9 @@ function PdfPages({ data, fallbackUrl, onRetry, highlights, onHighlight, onRemov
         pdfRef.current = pdf;
         const total = pdf.numPages;
         setProgress({ done: 0, total });
+        setTotalPages(total);
+        setCurrentPage(1);
+        setPageInput('1');
 
         // 用第一页的宽高比给所有页占位，避免滚动时跳动
         const p1 = await pdf.getPage(1);
@@ -581,6 +590,58 @@ function PdfPages({ data, fallbackUrl, onRetry, highlights, onHighlight, onRemov
       container.replaceChildren();
     };
   }, [data]);
+
+  // ---- 滚动时更新当前页码 ----
+  // 滚动容器是外层 overflow-auto div（containerRef 的父级），scroll 不冒泡，
+  // 挂 document 捕获阶段才能监听到
+  useEffect(() => {
+    const container = containerRef.current;
+    if (!container) return;
+    let raf = 0;
+    const update = () => {
+      if (raf) return;
+      raf = requestAnimationFrame(() => {
+        raf = 0;
+        const anchor = container.getBoundingClientRect().top + 60;
+        let page = 1;
+        for (let i = 0; i < holdersRef.current.length; i++) {
+          const h = holdersRef.current[i];
+          if (!h) continue;
+          if (h.getBoundingClientRect().top <= anchor) page = i + 1;
+          else break;
+        }
+        setCurrentPage(page);
+      });
+    };
+    document.addEventListener('scroll', update, true);
+    return () => {
+      document.removeEventListener('scroll', update, true);
+      if (raf) cancelAnimationFrame(raf);
+    };
+  }, []);
+
+  // 输入框未聚焦时，跟随当前页码显示
+  useEffect(() => {
+    if (document.activeElement !== pageInputRef.current) setPageInput(String(currentPage));
+  }, [currentPage]);
+
+  // 输入页码跳转：回车或失焦时校验并滚动到目标页
+  const gotoPage = () => {
+    const n = parseInt(pageInput, 10);
+    if (totalPages > 0 && !Number.isNaN(n) && n >= 1 && n <= totalPages) {
+      const holder = holdersRef.current[n - 1];
+      if (holder) {
+        holder.scrollIntoView({ block: 'start' });
+        // 顶部有 sticky 工具条，回滚一点避免页首被遮住
+        requestAnimationFrame(() => {
+          holder.closest('.overflow-auto')?.scrollBy({ top: -38 });
+        });
+        setCurrentPage(n);
+      }
+    } else {
+      setPageInput(String(currentPage));
+    }
+  };
 
   // ---- 查找 ----
   const runSearch = async () => {
@@ -894,11 +955,31 @@ function PdfPages({ data, fallbackUrl, onRetry, highlights, onHighlight, onRemov
 
   return (
     <div className="relative">
-      {/* 渲染进度 + 紧凑查找（放大镜图标 + 小输入框，放在已渲染旁边） */}
+      {/* 页码跳转（输入页码回车直达）+ 渲染进度 + 紧凑查找 */}
       <div className="sticky top-0 z-20 flex items-center justify-end gap-2 bg-white/95 px-3 py-1.5 backdrop-blur">
+        {totalPages > 0 && (
+          <div className="flex shrink-0 items-center gap-1 rounded-full border border-ink-900/10 px-2 py-1 focus-within:border-brand-500">
+            <input
+              ref={pageInputRef}
+              value={pageInput}
+              onChange={(e) => setPageInput(e.target.value.replace(/[^\d]/g, ''))}
+              onKeyDown={(e) => {
+                if (e.key === 'Enter') {
+                  e.preventDefault();
+                  gotoPage();
+                }
+                if (e.key === 'Escape') (e.target as HTMLInputElement).blur();
+              }}
+              onBlur={gotoPage}
+              title="输入页码，回车跳转"
+              className="w-8 bg-transparent text-center text-xs text-ink-900 outline-none"
+            />
+            <span className="whitespace-nowrap text-xs text-ink-500">/ {totalPages} 页</span>
+          </div>
+        )}
         {progress && progress.done < progress.total && (
           <span className="shrink-0 whitespace-nowrap text-xs text-ink-500">
-            已渲染 {progress.done}/{progress.total} 页
+            已渲染 {progress.done}/{progress.total}
           </span>
         )}
         <div className="flex w-40 items-center gap-1 rounded-full border border-ink-900/10 px-2 py-1 focus-within:border-brand-500">
