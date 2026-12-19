@@ -25,6 +25,14 @@ body {
   background: rgba(31, 41, 55, 0.3);
 }
 
+/* 阅读区滚动容器：隐藏原生滚动条（右缘用自定义可拖动进度条替代） */
+.no-native-scrollbar {
+  scrollbar-width: none; /* Firefox */
+}
+.no-native-scrollbar::-webkit-scrollbar {
+  display: none; /* Chrome/Safari/Edge */
+}
+
 .glass {
   background: rgba(255, 255, 255, 0.75);
   backdrop-filter: blur(12px);

@@ -250,7 +250,7 @@ export default function DocumentViewer({ docId, classroomId, notesVersion, onNot
       </div>
       {/* relative 外层 + absolute 内层滚动容器：让进度条固定在可视区右缘、不随内容滚动 */}
       <div className="relative flex-1 overflow-hidden">
-        <div ref={scrollerRef} className="absolute inset-0 overflow-auto">
+        <div ref={scrollerRef} className="no-native-scrollbar absolute inset-0 overflow-auto">
           {doc.fileType === 'pdf' ? (
             pdfError ? (
               <PdfError
