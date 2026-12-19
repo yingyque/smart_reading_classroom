@@ -51,6 +51,13 @@ export default function ReadingRoom() {
     setTabDrafts((d) => ({ ...d, ai: d.ai.trim() ? `${d.ai}\n\n${text}` : text }));
     setAsideTab('ai');
   };
+
+  // AI 多选分享：把 AI 对话记录追加进小组讨论草稿并切到小组标签
+  // （学生可编辑/补充后再手动发送，不直接发出）
+  const shareToPeer = (text: string) => {
+    setTabDrafts((d) => ({ ...d, peer: d.peer.trim() ? `${d.peer}\n\n${text}` : text }));
+    setAsideTab('peer');
+  };
   const [loading, setLoading] = useState(true);
   const socket = useMemo(() => getSocket(), []);
   // 被引用提醒跳转：定位到被引用的消息（小组讨论标签）
@@ -363,7 +370,7 @@ export default function ReadingRoom() {
                   draft={asideTab === 'ai' ? tabDrafts.ai : tabDrafts.peer}
                   onDraftChange={(v) => setTabDrafts((d) => ({ ...d, [asideTab === 'ai' ? 'ai' : 'peer']: v }))}
                   onForwardToAi={forwardToAi}
-                  onSharedToPeer={() => setAsideTab('peer')}
+                  onShareToPeerDraft={shareToPeer}
                   jumpToMessageId={jumpToMessageId}
                   onJumpDone={() => setJumpToMessageId(null)}
                 />

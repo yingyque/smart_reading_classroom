@@ -139,11 +139,11 @@ interface Props {
   onJumpDone?: () => void;
   /** 多选转发：把拼接好的聊天记录写入 AI 讨论草稿并切到 AI 标签（由 ReadingRoom 实现） */
   onForwardToAi?: (text: string) => void;
-  /** AI 标签多选分享到小组讨论后回调（ReadingRoom 切到小组标签，即时看到消息） */
-  onSharedToPeer?: () => void;
+  /** AI 标签多选分享：把 AI 对话记录写入小组讨论草稿并切到小组标签（由 ReadingRoom 实现） */
+  onShareToPeerDraft?: (text: string) => void;
 }
 
-export default function DiscussionPanel({ socket, classroomId, groupId, documentId, me, tab, draft, onDraftChange, jumpToMessageId, onJumpDone, onForwardToAi, onSharedToPeer }: Props) {
+export default function DiscussionPanel({ socket, classroomId, groupId, documentId, me, tab, draft, onDraftChange, jumpToMessageId, onJumpDone, onForwardToAi, onShareToPeerDraft }: Props) {
   const [messages, setMessages] = useState<ChatMessage[]>([]);
   // 输入草稿由 ReadingRoom 统一持有：小组/AI/学习笔记三标签互切（组件卸载重挂）都不丢
   const input = draft;
@@ -480,16 +480,15 @@ export default function DiscussionPanel({ socket, classroomId, groupId, document
     setSelectedIds(new Set());
   };
 
-  // AI 标签多选分享：把勾选的 AI 对话拼成聊天记录，直接发到小组讨论
-  // （发出后由 ReadingRoom 切到小组标签，即时看到分享效果）
+  // AI 标签多选分享：把勾选的 AI 对话拼成聊天记录，写入小组讨论草稿
+  // （由 ReadingRoom 切到小组标签，学生可编辑/补充后再手动发送）
   const shareSelectedToPeer = () => {
     const sel = selectedMessages();
     if (!sel.length) return;
     const transcript = `【AI 讨论记录】\n${buildTranscript(sel)}`;
-    socket.emit('peer:send', { groupId, documentId, content: transcript, quoteId: null });
+    onShareToPeerDraft?.(transcript);
     setSelectMode(false);
     setSelectedIds(new Set());
-    onSharedToPeer?.();
   };
 
   // 消息表情回应（微信式：同一表情再点一次取消）
