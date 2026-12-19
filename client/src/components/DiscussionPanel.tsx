@@ -139,9 +139,11 @@ interface Props {
   onJumpDone?: () => void;
   /** 多选转发：把拼接好的聊天记录写入 AI 讨论草稿并切到 AI 标签（由 ReadingRoom 实现） */
   onForwardToAi?: (text: string) => void;
+  /** AI 标签多选分享到小组讨论后回调（ReadingRoom 切到小组标签，即时看到消息） */
+  onSharedToPeer?: () => void;
 }
 
-export default function DiscussionPanel({ socket, classroomId, groupId, documentId, me, tab, draft, onDraftChange, jumpToMessageId, onJumpDone, onForwardToAi }: Props) {
+export default function DiscussionPanel({ socket, classroomId, groupId, documentId, me, tab, draft, onDraftChange, jumpToMessageId, onJumpDone, onForwardToAi, onSharedToPeer }: Props) {
   const [messages, setMessages] = useState<ChatMessage[]>([]);
   // 输入草稿由 ReadingRoom 统一持有：小组/AI/学习笔记三标签互切（组件卸载重挂）都不丢
   const input = draft;
@@ -394,7 +396,8 @@ export default function DiscussionPanel({ socket, classroomId, groupId, document
     if (saved != null) el.scrollTop = saved;
   }, [tab, groupId, loading]);
 
-  // ===== 多选转发（微信式）：右键消息进入，勾选多条后合并转发到 AI 讨论 =====
+  // ===== 多选转发/分享（微信式）：右键消息进入，勾选多条后合并转发 =====
+  // 小组标签 → 转发到 AI 讨论（写入 AI 草稿）；AI 标签 → 分享到小组讨论（直接发出）
   const [selectMode, setSelectMode] = useState(false);
   const [selectedIds, setSelectedIds] = useState<Set<string>>(new Set());
 
@@ -443,30 +446,50 @@ export default function DiscussionPanel({ socket, classroomId, groupId, document
     setSelectedIds((prev) => (prev.size === all.length ? new Set() : new Set(all.map((m) => m.id))));
   };
 
-  // 把勾选的消息按时间顺序拼成聊天记录，写入 AI 讨论草稿（由 ReadingRoom 切标签）
-  const forwardSelectedToAi = () => {
-    const sel = selectableMessages()
+  // 勾选的消息 → 聊天记录文本（两条转发路径共用；附件以 [图片]/[文件] 标注）
+  const buildTranscript = (sel: ChatMessage[]) =>
+    sel
+      .map((m) => {
+        let body = (m.content || '').trim();
+        const files = m.attachments?.length
+          ? m.attachments
+          : m.filePath
+            ? [{ path: m.filePath, origName: m.fileOrigName }]
+            : [];
+        const attachLabel = files
+          .map((f) => (isImageFileName(f.path) ? '[图片]' : `[文件] ${f.origName ?? ''}`))
+          .join(' ');
+        if (attachLabel) body = body ? `${body} ${attachLabel}` : attachLabel;
+        return `${m.isAiReply ? 'AI 助手' : m.senderName}：${body}`;
+      })
+      .join('\n');
+
+  // 选中的消息（按时间排序，排除已撤回）
+  const selectedMessages = () =>
+    selectableMessages()
       .filter((m) => selectedIds.has(m.id))
       .sort((a, b) => a.createdAt.localeCompare(b.createdAt));
+
+  // 把勾选的消息按时间顺序拼成聊天记录，写入 AI 讨论草稿（由 ReadingRoom 切标签）
+  const forwardSelectedToAi = () => {
+    const sel = selectedMessages();
     if (!sel.length) return;
-    const lines = sel.map((m) => {
-      let body = (m.content || '').trim();
-      const files = m.attachments?.length
-        ? m.attachments
-        : m.filePath
-          ? [{ path: m.filePath, origName: m.fileOrigName }]
-          : [];
-      const attachLabel = files
-        .map((f) => (isImageFileName(f.path) ? '[图片]' : `[文件] ${f.origName ?? ''}`))
-        .join(' ');
-      if (attachLabel) body = body ? `${body} ${attachLabel}` : attachLabel;
-      return `${m.isAiReply ? 'AI 助手' : m.senderName}：${body}`;
-    });
-    const title = tab === 'PEER' ? '小组讨论记录' : 'AI 讨论记录';
-    const transcript = `【${title}】\n${lines.join('\n')}\n\n请结合以上聊天记录：`;
+    const transcript = `【小组讨论记录】\n${buildTranscript(sel)}\n\n请结合以上聊天记录：`;
     onForwardToAi?.(transcript);
     setSelectMode(false);
     setSelectedIds(new Set());
+  };
+
+  // AI 标签多选分享：把勾选的 AI 对话拼成聊天记录，直接发到小组讨论
+  // （发出后由 ReadingRoom 切到小组标签，即时看到分享效果）
+  const shareSelectedToPeer = () => {
+    const sel = selectedMessages();
+    if (!sel.length) return;
+    const transcript = `【AI 讨论记录】\n${buildTranscript(sel)}`;
+    socket.emit('peer:send', { groupId, documentId, content: transcript, quoteId: null });
+    setSelectMode(false);
+    setSelectedIds(new Set());
+    onSharedToPeer?.();
   };
 
   // 消息表情回应（微信式：同一表情再点一次取消）
@@ -785,16 +808,29 @@ export default function DiscussionPanel({ socket, classroomId, groupId, document
           <span className="min-w-0 flex-1 text-center text-xs text-ink-500">
             已选 {selectedIds.size} 条{selectedIds.size > 0 ? '，点击消息可勾选/取消' : '，点击消息勾选'}
           </span>
-          <button
-            onClick={forwardSelectedToAi}
-            disabled={selectedIds.size === 0}
-            className={cn(
-              'flex items-center gap-1.5 rounded-lg px-3 py-1.5 text-sm font-medium text-white transition-all active:scale-95 disabled:opacity-40',
-              'bg-violet-500 hover:brightness-110',
-            )}
-          >
-            <Bot size={14} /> 转发到AI讨论
-          </button>
+          {tab === 'AI' ? (
+            <button
+              onClick={shareSelectedToPeer}
+              disabled={selectedIds.size === 0}
+              className={cn(
+                'flex items-center gap-1.5 rounded-lg px-3 py-1.5 text-sm font-medium text-white transition-all active:scale-95 disabled:opacity-40',
+                'bg-brand-500 hover:bg-brand-600',
+              )}
+            >
+              <Users size={14} /> 分享到小组讨论
+            </button>
+          ) : (
+            <button
+              onClick={forwardSelectedToAi}
+              disabled={selectedIds.size === 0}
+              className={cn(
+                'flex items-center gap-1.5 rounded-lg px-3 py-1.5 text-sm font-medium text-white transition-all active:scale-95 disabled:opacity-40',
+                'bg-violet-500 hover:brightness-110',
+              )}
+            >
+              <Bot size={14} /> 转发到AI讨论
+            </button>
+          )}
         </div>
       ) : (
         // 输入区（支持拖拽附件进来）

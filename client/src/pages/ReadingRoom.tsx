@@ -363,6 +363,7 @@ export default function ReadingRoom() {
                   draft={asideTab === 'ai' ? tabDrafts.ai : tabDrafts.peer}
                   onDraftChange={(v) => setTabDrafts((d) => ({ ...d, [asideTab === 'ai' ? 'ai' : 'peer']: v }))}
                   onForwardToAi={forwardToAi}
+                  onSharedToPeer={() => setAsideTab('peer')}
                   jumpToMessageId={jumpToMessageId}
                   onJumpDone={() => setJumpToMessageId(null)}
                 />
