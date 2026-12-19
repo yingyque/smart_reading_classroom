@@ -667,7 +667,7 @@ export default function TeacherDashboard() {
                   >
                     <Plus size={16} /> 添加分组
                   </button>
-                  <span className="text-xs text-ink-500">随机分组会重新分配全部学生；调整分组：拖拽学生卡片，或先点击学生选中、再点击目标分组</span>
+                  <span className="text-xs text-ink-500">随机分组按发言层级混编（各组活跃者与沉默者均衡），并重新分配全部学生；调整分组：拖拽学生卡片，或先点击学生选中、再点击目标分组</span>
                 </div>
 
                 {/* 发言层级图例：学生卡片名字后的色点含义。

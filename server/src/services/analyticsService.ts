@@ -10,6 +10,8 @@ import {
   PersonalProfileItem,
   QuestionLogItem,
   SpeakTier,
+  SpeakTierItem,
+  SpeakTiersResult,
   TimelineItem,
   WordCloudItem,
 } from '../types';
@@ -25,6 +27,65 @@ export function computeSpeakTier(count: number, greater: number, speakerTotal: n
   if (p < 0.6) return 'top40_60';
   if (p < 0.9) return 'top60_90';
   return 'bottom10';
+}
+
+// 发言层级标签（课堂维度）：按本教师最近 2 个有发言记录的历史课堂统计学生发言数，
+// 在当前课堂学生范围内排名分档；无历史课堂（首次开课）退回本次课堂实时数据。
+// speak-tiers 接口与「一键随机分组」混编共用此口径。
+export async function speakTiersForClassroom(classroomId: string): Promise<SpeakTiersResult | null> {
+  const classroom = await prisma.classroom.findUnique({
+    where: { id: classroomId },
+    select: { teacherId: true },
+  });
+  if (!classroom) return null;
+  const workspaces = await prisma.workspace.findMany({
+    where: { classroomId },
+    include: { user: { select: { id: true, name: true } } },
+  });
+
+  // 历史课堂：本教师的其他课堂按创建时间倒序，取最近 2 个有小组发言记录的
+  const otherClassrooms = await prisma.classroom.findMany({
+    where: { teacherId: classroom.teacherId, id: { not: classroomId } },
+    orderBy: { createdAt: 'desc' },
+    select: { id: true },
+  });
+  const withMsg = otherClassrooms.length
+    ? await prisma.message.groupBy({
+        by: ['classroomId'],
+        where: {
+          classroomId: { in: otherClassrooms.map((c) => c.id) },
+          type: 'PEER',
+          isAiReply: false,
+        },
+        _count: { _all: true },
+      })
+    : [];
+  const msgByClassroom = new Map(withMsg.map((g) => [g.classroomId, g._count._all]));
+  const historyIds = otherClassrooms
+    .filter((c) => (msgByClassroom.get(c.id) ?? 0) > 0)
+    .slice(0, 2)
+    .map((c) => c.id);
+
+  const grouped = await prisma.message.groupBy({
+    by: ['senderId'],
+    where: historyIds.length
+      ? { classroomId: { in: historyIds }, type: 'PEER', isAiReply: false }
+      : { classroomId, type: 'PEER', isAiReply: false },
+    _count: { _all: true },
+  });
+  const countByUser = new Map(grouped.map((g) => [g.senderId, g._count._all]));
+  const speak = (userId: string) => countByUser.get(userId) ?? 0;
+  const speakerTotal = workspaces.filter((w) => speak(w.userId) > 0).length;
+  const items: SpeakTierItem[] = workspaces.map((w) => {
+    const count = speak(w.userId);
+    const greater = workspaces.filter((o) => speak(o.userId) > count).length;
+    return { userId: w.userId, name: w.user.name, count, tier: computeSpeakTier(count, greater, speakerTotal) };
+  });
+  return {
+    source: historyIds.length ? 'history' : 'current',
+    historyClassroomCount: historyIds.length,
+    items,
+  };
 }
 
 // 中文分词：@node-rs/jieba（napi-rs 预编译二进制，兼容容器 GLIBC 2.36）。

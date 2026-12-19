@@ -5,6 +5,8 @@ import { prisma } from '../lib/prisma';
 import { authRequired, roleRequired, AuthedRequest } from '../middleware/auth';
 import { config } from '../config/env';
 import { ensureWorkspace, removeClassroomContainers } from '../services/containerService';
+import { speakTiersForClassroom } from '../services/analyticsService';
+import type { SpeakTier } from '../types';
 
 const router = Router();
 
@@ -233,8 +235,28 @@ router.post('/:id/group', authRequired, roleRequired('TEACHER'), async (req: Aut
     groups.push(g);
   }
 
-  // 随机打乱学生并轮流分配，保证均衡
-  const shuffled = studentIds.sort(() => Math.random() - 0.5);
+  // 按发言层级混编分配：层级分桶 → 桶内随机 → 逐桶轮转分配到各组，
+  // 保证每组各层级人数尽量均衡（活跃者与沉默者分散到不同组）。
+  // 层级口径与分组管理页色点一致（历史课堂优先，首次开课退回本次课堂）；
+  // 层级数据不可用时退化为纯随机，分组功能不受影响。
+  const tiers = await speakTiersForClassroom(classroomId).catch(() => null);
+  const tierOf = new Map((tiers?.items ?? []).map((t) => [t.userId, t.tier]));
+  const TIER_ORDER: SpeakTier[] = ['top15', 'top15_40', 'top40_60', 'top60_90', 'bottom10', 'silent'];
+  const buckets = new Map<SpeakTier, string[]>(
+    TIER_ORDER.map((t) => [t, []]),
+  );
+  for (const id of studentIds) {
+    buckets.get(tierOf.get(id) ?? 'silent')!.push(id);
+  }
+  const shuffled: string[] = [];
+  for (const t of TIER_ORDER) {
+    const bucket = buckets.get(t)!;
+    for (let i = bucket.length - 1; i > 0; i--) {
+      const j = Math.floor(Math.random() * (i + 1));
+      [bucket[i], bucket[j]] = [bucket[j], bucket[i]];
+    }
+    shuffled.push(...bucket);
+  }
   for (let i = 0; i < shuffled.length; i++) {
     await prisma.groupMember.create({
       data: { groupId: groups[i % count].id, userId: shuffled[i] },
