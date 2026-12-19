@@ -153,8 +153,15 @@ export type SpeakTier = 'top15' | 'top15_40' | 'top40_60' | 'top60_90' | 'bottom
 export interface SpeakTierItem {
   userId: string;
   name: string;
-  count: number; // 小组讨论发言条数
+  count: number; // 发言条数（历史课堂或本次课堂，取决于 source）
   tier: SpeakTier;
+}
+
+// 发言层级接口响应：新课堂分组参考用的标签来自历史课堂表现
+export interface SpeakTiersResult {
+  source: 'history' | 'current'; // history=按最近历史课堂发言分档；current=无历史课堂时退回本次课堂
+  historyClassroomCount: number; // 参与统计的历史课堂数（最多 2）
+  items: SpeakTierItem[];
 }
 
 export interface TimelineItem {

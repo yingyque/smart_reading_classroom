@@ -152,6 +152,13 @@ export interface SpeakTierItem {
   tier: SpeakTier;
 }
 
+// 发言层级接口响应：分组标签基于历史课堂（source='history'）或本次课堂（无历史时）
+export interface SpeakTiersResult {
+  source: 'history' | 'current';
+  historyClassroomCount: number;
+  items: SpeakTierItem[];
+}
+
 export interface PersonalProfileItem {
   userId: string;
   name: string;

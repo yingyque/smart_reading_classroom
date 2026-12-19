@@ -22,7 +22,7 @@ import {
 import { api } from '../lib/api';
 import { useAuth } from '../context/AuthContext';
 import { SPEAK_TIER_META, tierTitle } from '../lib/speakTier';
-import { Classroom, DocumentLite, Group, SpeakTier, SpeakTierItem } from '../types';
+import { Classroom, DocumentLite, Group, SpeakTier, SpeakTierItem, SpeakTiersResult } from '../types';
 
 interface WorkspaceContainer {
   id: string;
@@ -66,8 +66,11 @@ export default function TeacherDashboard() {
   const [deleteDraft, setDeleteDraft] = useState(''); // 二次确认输入的课堂名
   const [classDragId, setClassDragId] = useState<string | null>(null); // 侧栏课堂拖拽排序中
   const [classDropTarget, setClassDropTarget] = useState<string | null>(null);
-  // 发言层级标签（userId → 条目）：分组管理学生卡片上的色点，供分组参考
+  // 发言层级标签（userId → 条目）：基于历史课堂发言分档，供分组参考
   const [speakTiers, setSpeakTiers] = useState<Record<string, SpeakTierItem>>({});
+  // 层级数据口径：history=按最近历史课堂分档；current=首次开课无历史，退回本次课堂
+  const [tierSource, setTierSource] = useState<'history' | 'current'>('current');
+  const [tierHistoryCount, setTierHistoryCount] = useState(0);
   const fileRef = useRef<HTMLInputElement>(null);
 
   const loadClassrooms = async () => {
@@ -99,9 +102,10 @@ export default function TeacherDashboard() {
     setUnassigned(detailRes.data.unassigned || []);
     setGroupCount(c.groupCount || 4);
     setWorkspaces(wsRes?.data ?? null);
-    setSpeakTiers(
-      Object.fromEntries(((tierRes?.data ?? []) as SpeakTierItem[]).map((t) => [t.userId, t])),
-    );
+    const tiers = (tierRes?.data ?? { source: 'current', historyClassroomCount: 0, items: [] }) as SpeakTiersResult;
+    setSpeakTiers(Object.fromEntries(tiers.items.map((t) => [t.userId, t])));
+    setTierSource(tiers.source);
+    setTierHistoryCount(tiers.historyClassroomCount);
   };
 
   const refreshWorkspaces = async () => {
@@ -666,9 +670,17 @@ export default function TeacherDashboard() {
                   <span className="text-xs text-ink-500">随机分组会重新分配全部学生；调整分组：拖拽学生卡片，或先点击学生选中、再点击目标分组</span>
                 </div>
 
-                {/* 发言层级图例：学生卡片名字后的色点含义（按课堂内小组讨论发言数分档） */}
+                {/* 发言层级图例：学生卡片名字后的色点含义。
+                    标签基于历史课堂发言（新课堂开课时即有参考，避免沉默学生扎堆）；
+                    首次开课无历史课堂时退回本次课堂实时数据 */}
                 <div className="mt-2 flex flex-wrap items-center gap-x-3 gap-y-1 text-[11px] text-ink-500">
-                  <span>发言层级（按小组讨论发言数在课堂内分档，供分组参考）：</span>
+                  <span>
+                    发言层级（
+                    {tierSource === 'history'
+                      ? `按最近 ${tierHistoryCount} 次历史课堂的发言分档，供本次分组参考`
+                      : '首次开课暂无历史课堂，按本次课堂发言分档'}
+                    ）：
+                  </span>
                   {(Object.keys(SPEAK_TIER_META) as SpeakTier[]).map((t) => (
                     <span key={t} className="inline-flex items-center gap-1">
                       <span className={`inline-block h-1.5 w-1.5 rounded-full ${SPEAK_TIER_META[t].dot}`} />
@@ -704,6 +716,7 @@ export default function TeacherDashboard() {
                         name={s.name}
                         tier={speakTiers[s.id]?.tier}
                         speakCount={speakTiers[s.id]?.count}
+                        tierContext={tierSource === 'history' ? '历史课堂发言' : '本次课堂发言'}
                         selected={dragging === s.id}
                         onDragStart={setDragging}
                         onDragEnd={() => setDragging(null)}
@@ -755,6 +768,7 @@ export default function TeacherDashboard() {
                             name={m.user.name}
                             tier={speakTiers[m.userId]?.tier}
                             speakCount={speakTiers[m.userId]?.count}
+                            tierContext={tierSource === 'history' ? '历史课堂发言' : '本次课堂发言'}
                             selected={dragging === m.userId}
                             onDragStart={setDragging}
                             onDragEnd={() => setDragging(null)}
@@ -939,6 +953,7 @@ function StudentChip({
   name,
   tier,
   speakCount,
+  tierContext,
   selected,
   onDragStart,
   onDragEnd,
@@ -948,6 +963,7 @@ function StudentChip({
   name: string;
   tier?: SpeakTier;
   speakCount?: number;
+  tierContext?: string;
   selected: boolean;
   onDragStart: (id: string) => void;
   onDragEnd: () => void;
@@ -967,7 +983,7 @@ function StudentChip({
         e.stopPropagation();
         onSelect(id);
       }}
-      title={tier ? tierTitle(tier, speakCount ?? 0) : undefined}
+      title={tier ? tierTitle(tier, speakCount ?? 0, tierContext) : undefined}
       className={`cursor-grab select-none rounded px-2 py-0.5 text-xs shadow-sm transition-all hover:shadow active:cursor-grabbing ${
         selected
           ? 'bg-brand-50 ring-2 ring-brand-500 font-semibold text-brand-700'

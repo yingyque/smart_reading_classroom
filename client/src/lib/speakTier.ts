@@ -35,7 +35,7 @@ export const SPEAK_TIER_META: Record<SpeakTier, { label: string; dot: string; ba
   },
 };
 
-// 层级徽章（表格用）：带图例说明的 title 提示
-export function tierTitle(tier: SpeakTier, count: number): string {
-  return `小组发言 ${count} 条 · ${SPEAK_TIER_META[tier].label}`;
+// 层级徽章（表格用）：带图例说明的 title 提示；context 标明发言数口径（本次/历史课堂）
+export function tierTitle(tier: SpeakTier, count: number, context = '小组发言'): string {
+  return `${context} ${count} 条 · ${SPEAK_TIER_META[tier].label}`;
 }
