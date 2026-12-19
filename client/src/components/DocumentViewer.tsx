@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useRef, useState, type PointerEvent as ReactPointerEvent } from 'react';
 import { Loader2, FileText, AlertTriangle, ExternalLink, RotateCw, Search, X, ChevronUp, ChevronDown, Trash2, Underline, Download, StickyNote, Check } from 'lucide-react';
 import { api, getToken } from '../lib/api';
 import { API_PREFIX } from '../lib/config';
@@ -68,6 +68,8 @@ export default function DocumentViewer({ docId, classroomId, notesVersion, onNot
   const [pdfError, setPdfError] = useState('');
   const [reloadKey, setReloadKey] = useState(0);
   const [highlights, setHighlights] = useState<NoteItem[]>([]);
+  // 阅读区滚动容器（进度条拖动需要直接操作它的 scrollTop）
+  const scrollerRef = useRef<HTMLDivElement>(null);
 
   useEffect(() => {
     if (!docId) {
@@ -246,34 +248,159 @@ export default function DocumentViewer({ docId, classroomId, notesVersion, onNot
           下载
         </button>
       </div>
-      <div className="flex-1 overflow-auto">
-        {doc.fileType === 'pdf' ? (
-          pdfError ? (
-            <PdfError
-              message={pdfError}
-              onRetry={() => setReloadKey((k) => k + 1)}
-              fallbackUrl={pdf?.fallbackUrl}
-            />
-          ) : pdf ? (
-            <PdfPages
-              key={reloadKey}
-              data={pdf.data}
-              fallbackUrl={pdf.fallbackUrl}
-              onRetry={() => setReloadKey((k) => k + 1)}
-              highlights={highlights}
-              onHighlight={saveHighlight}
-              onRemoveHighlight={removeHighlight}
-            />
+      {/* relative 外层 + absolute 内层滚动容器：让进度条固定在可视区右缘、不随内容滚动 */}
+      <div className="relative flex-1 overflow-hidden">
+        <div ref={scrollerRef} className="absolute inset-0 overflow-auto">
+          {doc.fileType === 'pdf' ? (
+            pdfError ? (
+              <PdfError
+                message={pdfError}
+                onRetry={() => setReloadKey((k) => k + 1)}
+                fallbackUrl={pdf?.fallbackUrl}
+              />
+            ) : pdf ? (
+              <PdfPages
+                key={reloadKey}
+                data={pdf.data}
+                fallbackUrl={pdf.fallbackUrl}
+                onRetry={() => setReloadKey((k) => k + 1)}
+                highlights={highlights}
+                onHighlight={saveHighlight}
+                onRemoveHighlight={removeHighlight}
+              />
+            ) : (
+              <div className="flex h-full items-center justify-center text-ink-500">
+                <Loader2 className="animate-spin" />
+              </div>
+            )
           ) : (
-            <div className="flex h-full items-center justify-center text-ink-500">
-              <Loader2 className="animate-spin" />
-            </div>
-          )
-        ) : (
-          <article className="prose prose-slate mx-auto max-w-3xl whitespace-pre-wrap px-8 py-6 text-[15px] leading-7 text-ink-900">
-            {doc.content || '（文献内容为空或未能解析）'}
-          </article>
-        )}
+            <article className="prose prose-slate mx-auto max-w-3xl whitespace-pre-wrap px-8 py-6 text-[15px] leading-7 text-ink-900">
+              {doc.content || '（文献内容为空或未能解析）'}
+            </article>
+          )}
+        </div>
+        {/* 右缘阅读进度条：拖动滑块 / 点击轨道，页面跟着滚动 */}
+        {doc.fileType === 'pdf' && pdf && !pdfError && <ScrollRail scrollerRef={scrollerRef} />}
+      </div>
+    </div>
+  );
+}
+
+// 右缘阅读进度条：滑块位置 = 当前滚动比例，可拖动可点击轨道
+function ScrollRail({ scrollerRef }: { scrollerRef: React.RefObject<HTMLDivElement | null> }) {
+  const railRef = useRef<HTMLDivElement>(null);
+  const trackRef = useRef<HTMLDivElement>(null);
+  // ratio: 滚动进度 0~1；thumbPx: 滑块像素高（视口/内容比，最短 24px）
+  const [ratio, setRatio] = useState(0);
+  const [thumbPx, setThumbPx] = useState(48);
+  const [dragging, setDragging] = useState(false);
+  const dragRef = useRef<{ startY: number; startRatio: number } | null>(null);
+
+  // 同步滚动位置与滑块高度（scroll 不冒泡，挂 document 捕获阶段）
+  useEffect(() => {
+    const sc = scrollerRef.current;
+    if (!sc) return;
+    const update = () => {
+      const trackH = trackRef.current?.clientHeight ?? 0;
+      const max = sc.scrollHeight - sc.clientHeight;
+      setRatio(max > 0 ? Math.min(1, Math.max(0, sc.scrollTop / max)) : 0);
+      if (trackH > 0) {
+        setThumbPx(Math.max(24, Math.round((sc.clientHeight / Math.max(1, sc.scrollHeight)) * trackH)));
+      }
+    };
+    update();
+    // 内容高度变化（PDF 占位建好、窗口缩放）时刷新
+    const ro = new ResizeObserver(update);
+    ro.observe(sc);
+    const observeContent = () => {
+      const c = sc.firstElementChild;
+      if (c) ro.observe(c);
+    };
+    observeContent();
+    // PdfPages 重挂（重试）后内容元素换新，重新观察
+    const mo = new MutationObserver(() => {
+      ro.disconnect();
+      ro.observe(sc);
+      observeContent();
+      update();
+    });
+    mo.observe(sc, { childList: true });
+    document.addEventListener('scroll', update, true);
+    window.addEventListener('resize', update);
+    return () => {
+      ro.disconnect();
+      mo.disconnect();
+      document.removeEventListener('scroll', update, true);
+      window.removeEventListener('resize', update);
+    };
+  }, [scrollerRef]);
+
+  const applyRatio = (r: number) => {
+    const sc = scrollerRef.current;
+    if (!sc) return;
+    const max = sc.scrollHeight - sc.clientHeight;
+    sc.scrollTop = r * max; // 触发 scroll 事件反向同步，无需再 setRatio
+  };
+
+  const onPointerDown = (e: ReactPointerEvent) => {
+    const sc = scrollerRef.current;
+    const track = trackRef.current;
+    if (!sc || !track) return;
+    e.preventDefault();
+    railRef.current?.setPointerCapture(e.pointerId);
+    setDragging(true);
+    // 用轨道（py-10 留白之内）的矩形计算，避免命中区与顶部工具条重叠
+    const rect = track.getBoundingClientRect();
+    const trackLen = Math.max(1, rect.height - thumbPx);
+    const y = e.clientY - rect.top;
+    const thumbTop = ratio * trackLen;
+    if (y >= thumbTop && y <= thumbTop + thumbPx) {
+      // 点在滑块上：拖动模式，从当前位置起算
+      dragRef.current = { startY: e.clientY, startRatio: ratio };
+    } else {
+      // 点在轨道空白：滑块中心跳到点击处，并可继续拖
+      const r = Math.min(1, Math.max(0, (y - thumbPx / 2) / trackLen));
+      applyRatio(r);
+      dragRef.current = { startY: e.clientY, startRatio: r };
+    }
+  };
+
+  const onPointerMove = (e: ReactPointerEvent) => {
+    const d = dragRef.current;
+    const track = trackRef.current;
+    if (!d || !track) return;
+    const rect = track.getBoundingClientRect();
+    const trackLen = Math.max(1, rect.height - thumbPx);
+    applyRatio(Math.min(1, Math.max(0, d.startRatio + (e.clientY - d.startY) / trackLen)));
+  };
+
+  const onPointerUp = (e: ReactPointerEvent) => {
+    dragRef.current = null;
+    setDragging(false);
+    railRef.current?.releasePointerCapture(e.pointerId);
+  };
+
+  const trackH = trackRef.current?.clientHeight ?? 0;
+  const trackLen = Math.max(1, trackH - thumbPx);
+
+  return (
+    // py-10 顶部让开 sticky 工具条；滑块只画在轨道（留白之内），不会被工具条盖住
+    <div
+      ref={railRef}
+      onPointerDown={onPointerDown}
+      onPointerMove={onPointerMove}
+      onPointerUp={onPointerUp}
+      onPointerCancel={onPointerUp}
+      title="拖动调整阅读进度"
+      className="absolute inset-y-0 right-0 z-10 w-4 cursor-pointer touch-none select-none py-10"
+    >
+      <div ref={trackRef} className="relative mx-auto h-full w-[3px] rounded-full bg-ink-900/5">
+        <div
+          className={`absolute left-1/2 w-[7px] -translate-x-1/2 rounded-full transition-colors ${
+            dragging ? 'bg-ink-900/45' : 'bg-ink-900/25 hover:bg-ink-900/40'
+          }`}
+          style={{ height: thumbPx, top: ratio * trackLen }}
+        />
       </div>
     </div>
   );
