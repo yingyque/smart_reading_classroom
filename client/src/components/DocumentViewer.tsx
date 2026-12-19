@@ -329,7 +329,6 @@ interface PdfPagesProps {
 function PdfPages({ data, fallbackUrl, onRetry, highlights, onHighlight, onRemoveHighlight }: PdfPagesProps) {
   const containerRef = useRef<HTMLDivElement>(null);
   const [renderError, setRenderError] = useState('');
-  const [progress, setProgress] = useState<{ done: number; total: number } | null>(null);
 
   // ---- 页码跳转状态 ----
   const [totalPages, setTotalPages] = useState(0);
@@ -464,7 +463,6 @@ function PdfPages({ data, fallbackUrl, onRetry, highlights, onHighlight, onRemov
         if (cancelled) return;
         pdfRef.current = pdf;
         const total = pdf.numPages;
-        setProgress({ done: 0, total });
         setTotalPages(total);
         setCurrentPage(1);
         setPageInput('1');
@@ -533,7 +531,6 @@ function PdfPages({ data, fallbackUrl, onRetry, highlights, onHighlight, onRemov
           }
           if (cancelled) return;
           rebuildOverlays();
-          setProgress((p) => (p ? { done: p.done + 1, total: p.total } : p));
         };
 
         // 只渲染进入视口（含 400px 预载区）的页面，长文献不会把内存打爆
@@ -955,7 +952,7 @@ function PdfPages({ data, fallbackUrl, onRetry, highlights, onHighlight, onRemov
 
   return (
     <div className="relative">
-      {/* 页码跳转（输入页码回车直达）+ 渲染进度 + 紧凑查找 */}
+      {/* 页码跳转（输入页码回车直达）+ 紧凑查找 */}
       <div className="sticky top-0 z-20 flex items-center justify-end gap-2 bg-white/95 px-3 py-1.5 backdrop-blur">
         {totalPages > 0 && (
           <div className="flex shrink-0 items-center gap-1 rounded-full border border-ink-900/10 px-2 py-1 focus-within:border-brand-500">
@@ -976,11 +973,6 @@ function PdfPages({ data, fallbackUrl, onRetry, highlights, onHighlight, onRemov
             />
             <span className="whitespace-nowrap text-xs text-ink-500">/ {totalPages} 页</span>
           </div>
-        )}
-        {progress && progress.done < progress.total && (
-          <span className="shrink-0 whitespace-nowrap text-xs text-ink-500">
-            已渲染 {progress.done}/{progress.total}
-          </span>
         )}
         <div className="flex w-40 items-center gap-1 rounded-full border border-ink-900/10 px-2 py-1 focus-within:border-brand-500">
           <Search size={13} className="shrink-0 text-ink-400" />
