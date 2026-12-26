@@ -1,5 +1,5 @@
-import { useCallback, useEffect, useRef, useState, type ChangeEvent, type DragEvent, type MouseEvent as ReactMouseEvent } from 'react';
-import { Send, Bot, Users, Loader2, Paperclip, FileText, X, Quote, Copy, Undo2, Smile, Check, ListChecks, Search, NotebookPen } from 'lucide-react';
+import { useCallback, useEffect, useRef, useState, type ChangeEvent, type DragEvent, type PointerEvent as ReactPointerEvent, type MouseEvent as ReactMouseEvent } from 'react';
+import { Send, Bot, Users, Loader2, Paperclip, FileText, X, Quote, Copy, Undo2, Smile, Check, ListChecks, Search, NotebookPen, Scissors } from 'lucide-react';
 import { Socket } from 'socket.io-client';
 import { api, getToken } from '../lib/api';
 import { API_PREFIX } from '../lib/config';
@@ -32,6 +32,22 @@ function formatSize(bytes: number): string {
 
 // 撤回时限（与服务端一致，微信同款 2 分钟）
 const RECALL_WINDOW_MS = 2 * 60 * 1000;
+
+// ===== 截图（微信式框选）=====
+// 页面快照：url=视口截图 objectURL（关闭时 revoke），w/h=视口 CSS 尺寸，scale=像素倍率
+interface PageShot {
+  url: string;
+  w: number;
+  h: number;
+  scale: number;
+}
+
+// 截图文件名：截图_20261226-153012.png
+function shotFileName(): string {
+  const d = new Date();
+  const pad = (n: number) => String(n).padStart(2, '0');
+  return `截图_${d.getFullYear()}${pad(d.getMonth() + 1)}${pad(d.getDate())}-${pad(d.getHours())}${pad(d.getMinutes())}${pad(d.getSeconds())}.png`;
+}
 
 
 // 消息表情回应快捷表情（与服务端 REACTION_EMOJIS 白名单一致）
@@ -203,6 +219,56 @@ export default function DiscussionPanel({ socket, classroomId, groupId, document
   // 当前分类：有最近使用记录时默认停在「最近」，否则停在第一个分类
   const [emojiCat, setEmojiCat] = useState(() => (loadRecentEmojis().length ? 'recent' : EMOJI_CATEGORIES[0].key));
   const [recentEmojis, setRecentEmojis] = useState<string[]>(loadRecentEmojis);
+
+  // ===== 截图（微信式框选）=====
+  // 捕获中（按钮转圈）；shot 非空时显示全屏框选遮罩
+  const [shotting, setShotting] = useState(false);
+  const [shot, setShot] = useState<PageShot | null>(null);
+
+  // 点击截图：html2canvas 冻结当前视口（按需动态加载，不进主 bundle）
+  const startScreenshot = async () => {
+    if (shotting || shot) return;
+    setShotting(true);
+    try {
+      const { default: html2canvas } = await import('html2canvas');
+      const canvas = await html2canvas(document.body, {
+        x: 0,
+        y: 0,
+        width: window.innerWidth,
+        height: window.innerHeight,
+        scale: Math.min(window.devicePixelRatio || 1, 2),
+        useCORS: true,
+        logging: false,
+      });
+      const blob = await new Promise<Blob | null>((resolve) => canvas.toBlob(resolve, 'image/png'));
+      if (!blob) throw new Error('toBlob failed');
+      setShot({
+        url: URL.createObjectURL(blob),
+        w: window.innerWidth,
+        h: window.innerHeight,
+        scale: canvas.width / window.innerWidth,
+      });
+    } catch (err) {
+      console.error('截图失败', err);
+      alert('截图失败，请重试；也可以用微信/系统截图后直接粘贴（Ctrl+V）');
+    } finally {
+      setShotting(false);
+    }
+  };
+
+  // 关闭框选遮罩（释放 objectURL）
+  const closeShot = () => {
+    setShot((prev) => {
+      if (prev) URL.revokeObjectURL(prev.url);
+      return null;
+    });
+  };
+
+  // 框选确认：裁剪后的 PNG 文件走附件上传，出现在待发送区
+  const onShotConfirm = (file: File) => {
+    uploadFiles([file]);
+    closeShot();
+  };
 
 
   // 表情插入光标处，记入「最近使用」，并收起面板（选完即消失，无需再点一下）
@@ -1085,6 +1151,13 @@ export default function DiscussionPanel({ socket, classroomId, groupId, document
               <Smile size={16} />
             </button>
             <button
+              onClick={startScreenshot}
+              title="截图（框选页面区域发送）"
+              className="flex h-9 w-9 shrink-0 items-center justify-center rounded-lg text-ink-400 transition-colors hover:bg-ink-900/5 hover:text-ink-900"
+            >
+              {shotting ? <Loader2 size={16} className="animate-spin" /> : <Scissors size={16} />}
+            </button>
+            <button
               onClick={() => fileInputRef.current?.click()}
               title="发送图片或文件（一次最多 5 个）"
               className="flex h-9 w-9 shrink-0 items-center justify-center rounded-lg text-ink-400 transition-colors hover:bg-ink-900/5 hover:text-ink-900"
@@ -1191,11 +1264,224 @@ export default function DiscussionPanel({ socket, classroomId, groupId, document
           已添加到学习笔记
         </div>
       )}
+
+      {/* 截图框选遮罩（微信式）：拖动画框/移动选区，双击或 ✓ 确认，Esc 取消 */}
+      {shot && <ShotOverlay shot={shot} onConfirm={onShotConfirm} onCancel={closeShot} />}
     </div>
   );
 }
 
 // AI 回复的 Markdown 渲染已抽取为共享组件 MarkdownContent（与教师端问答详情共用样式）
+
+// ===== 截图框选遮罩（微信式）=====
+// 全屏显示页面快照，拖动鼠标/手指画框选区（选区外压暗），拖动选区内部可平移；
+// 双击 / Enter / ✓ 确认裁剪并回调文件，Esc / ✕ 取消
+function ShotOverlay({
+  shot,
+  onConfirm,
+  onCancel,
+}: {
+  shot: PageShot;
+  onConfirm: (file: File) => void;
+  onCancel: () => void;
+}) {
+  // 选区（CSS px，相对视口）；null = 尚未框选
+  const [sel, setSel] = useState<{ x: number; y: number; w: number; h: number } | null>(null);
+  // 拖动状态：draw=画新框，move=平移已有选区
+  const dragRef = useRef<{ mode: 'draw' | 'move'; startX: number; startY: number; orig: { x: number; y: number } | null } | null>(null);
+  // 快照 <img> 加载完成才能裁剪
+  const imgRef = useRef<HTMLImageElement>(null);
+  const [imgReady, setImgReady] = useState(false);
+
+  // Enter 确认 / Esc 取消
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        e.stopPropagation();
+        onCancel();
+      } else if (e.key === 'Enter') {
+        e.preventDefault();
+        e.stopPropagation();
+        confirm();
+      }
+    };
+    window.addEventListener('keydown', onKey, true);
+    return () => window.removeEventListener('keydown', onKey, true);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [sel, imgReady]);
+
+  // 裁剪选区 → PNG 文件
+  const confirm = () => {
+    if (!sel || sel.w < 8 || sel.h < 8 || !imgReady) return;
+    const img = imgRef.current;
+    if (!img) return;
+    const c = document.createElement('canvas');
+    c.width = Math.max(1, Math.round(sel.w * shot.scale));
+    c.height = Math.max(1, Math.round(sel.h * shot.scale));
+    const ctx = c.getContext('2d');
+    if (!ctx) return;
+    ctx.drawImage(
+      img,
+      sel.x * shot.scale,
+      sel.y * shot.scale,
+      sel.w * shot.scale,
+      sel.h * shot.scale,
+      0,
+      0,
+      c.width,
+      c.height,
+    );
+    c.toBlob((blob) => {
+      if (!blob) return;
+      onConfirm(new File([blob], shotFileName(), { type: 'image/png' }));
+    }, 'image/png');
+  };
+
+  const clampSel = (x: number, y: number, w: number, h: number) => {
+    const cw = Math.min(Math.max(w, 0), shot.w - Math.max(x, 0));
+    const ch = Math.min(Math.max(h, 0), shot.h - Math.max(y, 0));
+    return { x: Math.max(0, Math.min(x, shot.w - 1)), y: Math.max(0, Math.min(y, shot.h - 1)), w: cw, h: ch };
+  };
+
+  const onPointerDown = (e: ReactPointerEvent<HTMLDivElement>) => {
+    e.preventDefault();
+    e.currentTarget.setPointerCapture(e.pointerId);
+    const px = e.clientX;
+    const py = e.clientY;
+    if (sel && px >= sel.x && px <= sel.x + sel.w && py >= sel.y && py <= sel.y + sel.h) {
+      dragRef.current = { mode: 'move', startX: px, startY: py, orig: { x: sel.x, y: sel.y } };
+    } else {
+      dragRef.current = { mode: 'draw', startX: px, startY: py, orig: null };
+      setSel({ x: px, y: py, w: 0, h: 0 });
+    }
+  };
+
+  const onPointerMove = (e: ReactPointerEvent<HTMLDivElement>) => {
+    const drag = dragRef.current;
+    if (!drag) return;
+    const px = Math.min(Math.max(e.clientX, 0), shot.w);
+    const py = Math.min(Math.max(e.clientY, 0), shot.h);
+    if (drag.mode === 'draw') {
+      const x = Math.min(drag.startX, px);
+      const y = Math.min(drag.startY, py);
+      setSel(clampSel(x, y, Math.abs(px - drag.startX), Math.abs(py - drag.startY)));
+    } else if (drag.orig && sel) {
+      const nx = drag.orig.x + (px - drag.startX);
+      const ny = drag.orig.y + (py - drag.startY);
+      setSel(clampSel(Math.min(Math.max(nx, 0), shot.w - sel.w), Math.min(Math.max(ny, 0), shot.h - sel.h), sel.w, sel.h));
+    }
+  };
+
+  const onPointerUp = () => {
+    const drag = dragRef.current;
+    dragRef.current = null;
+    // 画框松手时区域过小视为点击：清除选区（回到十字光标状态）
+    if (drag?.mode === 'draw') {
+      setSel((s) => (s && (s.w < 8 || s.h < 8) ? null : s));
+    }
+  };
+
+  const hasSel = !!sel && sel.w >= 8 && sel.h >= 8;
+
+  return (
+    <div
+      className="fixed inset-0 z-[100] touch-none select-none bg-ink-900/30"
+      style={{ cursor: hasSel ? 'move' : 'crosshair' }}
+      onPointerDown={onPointerDown}
+      onPointerMove={onPointerMove}
+      onPointerUp={onPointerUp}
+      onPointerCancel={onPointerUp}
+      onDoubleClick={(e) => {
+        // 双击选区内确认（pointer capture 会把 click/dblclick 重定向到本根元素，
+        // 所以确认逻辑必须挂在根上，按坐标判断是否落在选区内）
+        if (
+          sel &&
+          e.clientX >= sel.x &&
+          e.clientX <= sel.x + sel.w &&
+          e.clientY >= sel.y &&
+          e.clientY <= sel.y + sel.h
+        ) {
+          confirm();
+        }
+      }}
+    >
+      {/* 页面快照（objectURL，加载完成才能裁剪） */}
+      <img
+        ref={imgRef}
+        src={shot.url}
+        alt="页面截图"
+        draggable={false}
+        onLoad={() => setImgReady(true)}
+        className="pointer-events-none absolute left-0 top-0"
+        style={{ width: shot.w, height: shot.h }}
+      />
+      {/* 未框选时的操作提示 */}
+      {!hasSel && (
+        <div className="pointer-events-none absolute left-1/2 top-6 z-10 -translate-x-1/2 whitespace-nowrap rounded-full bg-ink-900/80 px-4 py-1.5 text-xs font-medium text-white shadow-lg">
+          拖动框选要发送的区域，双击或按 ✓ 完成，按 Esc 取消
+        </div>
+      )}
+      {/* 选区：白色边框 + 巨大投影把四周压暗（微信式） */}
+      {sel && (
+        <div
+          className="absolute border border-white/90"
+          style={{
+            left: sel.x,
+            top: sel.y,
+            width: sel.w,
+            height: sel.h,
+            boxShadow: '0 0 0 9999px rgba(15, 23, 42, 0.5)',
+            cursor: hasSel ? 'move' : 'crosshair',
+          }}
+        >
+          {/* 尺寸标签（微信式：显示在选区左上角上方） */}
+          {hasSel && (
+            <span
+              className="pointer-events-none absolute -top-7 left-0 whitespace-nowrap rounded bg-ink-900/80 px-1.5 py-0.5 text-[11px] leading-none text-white"
+              style={sel.y < 30 ? { top: 2 } : undefined}
+            >
+              {Math.round(sel.w * shot.scale)} × {Math.round(sel.h * shot.scale)}
+            </span>
+          )}
+          {/* 确认 / 取消工具条（跟随选区右下角，超出视口时翻转） */}
+          {hasSel && (
+            <div
+              className="absolute flex items-center gap-1"
+              style={
+                sel.x + sel.w + 76 > shot.w || sel.y + sel.h + 40 > shot.h
+                  ? { right: 0, bottom: 4 }
+                  : { left: sel.w + 4, top: sel.h + 4 }
+              }
+            >
+              <button
+                onPointerDown={(e) => e.stopPropagation()}
+                onClick={(e) => {
+                  e.stopPropagation();
+                  confirm();
+                }}
+                title="完成截图（双击或 Enter）"
+                className="flex h-7 w-7 items-center justify-center rounded bg-brand-500 text-white shadow transition-colors hover:bg-brand-600"
+              >
+                <Check size={14} strokeWidth={3} />
+              </button>
+              <button
+                onPointerDown={(e) => e.stopPropagation()}
+                onClick={(e) => {
+                  e.stopPropagation();
+                  onCancel();
+                }}
+                title="取消截图（Esc）"
+                className="flex h-7 w-7 items-center justify-center rounded bg-ink-900/80 text-white shadow transition-colors hover:bg-ink-900"
+              >
+                <X size={14} />
+              </button>
+            </div>
+          )}
+        </div>
+      )}
+    </div>
+  );
+}
 
 function Bubble({
   msg,
