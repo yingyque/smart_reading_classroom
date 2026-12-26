@@ -1527,6 +1527,9 @@ function Bubble({
   onContextMenu: (e: ReactMouseEvent, msg: ChatMessage) => void;
 }) {
   const isAi = msg.isAiReply;
+  // 转发到小组讨论的 AI 记录（多选分享拼接，以「【AI 讨论记录】」标记，可能追加在草稿后）：
+  // 内容含 AI 回复的 Markdown，需按 Markdown 渲染而不是纯文本
+  const isAiTranscript = !isAi && (msg.content ?? '').includes('【AI 讨论记录】');
   // 附件列表：新消息走 attachments 数组；旧服务端响应/旧消息回退 filePath
   const files = msg.attachments?.length
     ? msg.attachments
@@ -1618,8 +1621,10 @@ function Bubble({
             : mine
               ? 'rounded-tr-sm bg-brand-500 text-white'
               : 'rounded-tl-sm bg-ink-900/5 text-ink-900',
-          // AI 走 Markdown 渲染（自带段落间距），其余保持纯文本换行
-          isAi ? '' : 'whitespace-pre-wrap',
+          // AI 回复与转发的 AI 记录走 Markdown 渲染（自带段落间距），其余保持纯文本换行
+          isAi || isAiTranscript ? '' : 'whitespace-pre-wrap',
+          // 自己发出的 AI 记录在深色气泡里：链接/引用等元素强制继承白色，保证对比度
+          mine && isAiTranscript && '[&_a]:text-inherit [&_blockquote]:text-inherit',
         )}
       >
         {isAi ? (
@@ -1645,7 +1650,8 @@ function Bubble({
             </span>
           </button>
         ) : null}
-        {!isAi && msg.content}
+        {!isAi && isAiTranscript && <MarkdownContent content={msg.content} />}
+        {!isAi && !isAiTranscript && msg.content}
         {!isAi && files.length > 0 && (
           <div className={cn('flex flex-wrap gap-1.5', msg.content && 'mt-1')}>
             {files.map((f) =>
