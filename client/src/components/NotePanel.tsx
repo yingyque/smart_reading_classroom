@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
-import { NotebookPen, FileText, Pencil, Trash2, Loader2, X, Check, Users, Download } from 'lucide-react';
+import { NotebookPen, FileText, Pencil, Trash2, Loader2, X, Check, Users, Download, Search } from 'lucide-react';
 import { api } from '../lib/api';
 import { getScrollPos, saveScrollPos } from '../lib/scrollMemory';
 import { NoteItem, DocumentLite } from '../types';
@@ -85,6 +85,19 @@ export default function NotePanel({ classroomId, documentId, documents, refreshK
   const restoredRef = useRef(false);
 
   const activeTitle = documents.find((d) => d.id === documentId)?.title;
+
+  // 关键字搜索：过滤内容 / 标注原文 / 文献标题 / 作者包含关键字的笔记
+  const [keyword, setKeyword] = useState('');
+  const kw = keyword.trim().toLowerCase();
+  const filteredNotes = kw
+    ? notes.filter(
+        (n) =>
+          (n.content ?? '').toLowerCase().includes(kw) ||
+          (n.quote ?? '').toLowerCase().includes(kw) ||
+          (n.documentTitle ?? '').toLowerCase().includes(kw) ||
+          (n.studentName ?? '').toLowerCase().includes(kw),
+      )
+    : notes;
 
   const load = () => {
     setLoading(true);
@@ -223,13 +236,35 @@ export default function NotePanel({ classroomId, documentId, documents, refreshK
 
   return (
     <div className="flex h-full flex-col bg-white">
-      {/* 顶部工具条：下载本人的笔记 */}
-      <div className="flex shrink-0 items-center justify-end px-3 py-1.5">
+      {/* 顶部工具条：关键字搜索 + 下载本人的笔记 */}
+      <div className="flex shrink-0 items-center gap-2 px-3 py-1.5">
+        <Search size={14} className="shrink-0 text-ink-400" />
+        <input
+          value={keyword}
+          onChange={(e) => setKeyword(e.target.value)}
+          onKeyDown={(e) => {
+            if (e.key === 'Escape') setKeyword('');
+          }}
+          placeholder="搜索笔记…"
+          className="h-7 min-w-0 flex-1 rounded-lg border border-ink-900/10 bg-[#f7f8fa] px-2 text-sm text-ink-900 outline-none transition-colors placeholder:text-ink-500/50 focus:border-amber-500"
+        />
+        {kw ? (
+          <>
+            <span className="shrink-0 text-xs text-ink-400">{filteredNotes.length} 条</span>
+            <button
+              onClick={() => setKeyword('')}
+              title="清空搜索"
+              className="shrink-0 rounded p-0.5 text-ink-400 transition-colors hover:bg-ink-900/5 hover:text-ink-900"
+            >
+              <X size={13} />
+            </button>
+          </>
+        ) : null}
         <button
           onClick={downloadMyNotes}
           disabled={!myNoteCount}
           title="导出我的全部笔记（含时间戳与内容）"
-          className="flex items-center gap-1.5 rounded-lg border border-ink-900/10 px-2.5 py-1 text-xs text-ink-500 transition-colors hover:border-brand-500 hover:text-brand-600 disabled:cursor-not-allowed disabled:opacity-40"
+          className="flex shrink-0 items-center gap-1.5 rounded-lg border border-ink-900/10 px-2.5 py-1 text-xs text-ink-500 transition-colors hover:border-brand-500 hover:text-brand-600 disabled:cursor-not-allowed disabled:opacity-40"
         >
           <Download size={13} /> 下载我的笔记 CSV
         </button>
@@ -253,8 +288,13 @@ export default function NotePanel({ classroomId, documentId, documents, refreshK
             <NotebookPen size={32} className="mb-2 opacity-30" />
             阅读时随手记下你的想法…
           </div>
+        ) : kw && filteredNotes.length === 0 ? (
+          <div className="flex h-full flex-col items-center justify-center text-center text-sm text-ink-500">
+            <Search size={28} className="mb-2 opacity-30" />
+            没有找到包含「{keyword.trim()}」的笔记
+          </div>
         ) : (
-          notes.map((n) => {
+          filteredNotes.map((n) => {
             const isMine = n.mine !== false;
             return (
             <div

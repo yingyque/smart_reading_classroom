@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState, type ChangeEvent, type DragEvent, type MouseEvent as ReactMouseEvent } from 'react';
-import { Send, Bot, Users, Loader2, Paperclip, FileText, X, Quote, Copy, Undo2, Smile, Check, ListChecks } from 'lucide-react';
+import { Send, Bot, Users, Loader2, Paperclip, FileText, X, Quote, Copy, Undo2, Smile, Check, ListChecks, Search, NotebookPen } from 'lucide-react';
 import { Socket } from 'socket.io-client';
 import { api, getToken } from '../lib/api';
 import { API_PREFIX } from '../lib/config';
@@ -32,6 +32,7 @@ function formatSize(bytes: number): string {
 
 // 撤回时限（与服务端一致，微信同款 2 分钟）
 const RECALL_WINDOW_MS = 2 * 60 * 1000;
+
 
 // 消息表情回应快捷表情（与服务端 REACTION_EMOJIS 白名单一致）
 const REACTION_EMOJIS = ['👍', '❤️', '😂', '😮', '😢', '🙏', '🎉', '🤔'];
@@ -141,9 +142,11 @@ interface Props {
   onForwardToAi?: (text: string) => void;
   /** AI 标签多选分享：把 AI 对话记录写入小组讨论草稿并切到小组标签（由 ReadingRoom 实现） */
   onShareToPeerDraft?: (text: string) => void;
+  /** 多选消息存入学习笔记成功后回调（ReadingRoom 用它刷新笔记数据） */
+  onNotesAdded?: () => void;
 }
 
-export default function DiscussionPanel({ socket, classroomId, groupId, documentId, me, tab, draft, onDraftChange, jumpToMessageId, onJumpDone, onForwardToAi, onShareToPeerDraft }: Props) {
+export default function DiscussionPanel({ socket, classroomId, groupId, documentId, me, tab, draft, onDraftChange, jumpToMessageId, onJumpDone, onForwardToAi, onShareToPeerDraft, onNotesAdded }: Props) {
   const [messages, setMessages] = useState<ChatMessage[]>([]);
   // 输入草稿由 ReadingRoom 统一持有：小组/AI/学习笔记三标签互切（组件卸载重挂）都不丢
   const input = draft;
@@ -200,6 +203,7 @@ export default function DiscussionPanel({ socket, classroomId, groupId, document
   // 当前分类：有最近使用记录时默认停在「最近」，否则停在第一个分类
   const [emojiCat, setEmojiCat] = useState(() => (loadRecentEmojis().length ? 'recent' : EMOJI_CATEGORIES[0].key));
   const [recentEmojis, setRecentEmojis] = useState<string[]>(loadRecentEmojis);
+
 
   // 表情插入光标处，记入「最近使用」，并收起面板（选完即消失，无需再点一下）
   const insertEmoji = (emoji: string) => {
@@ -400,12 +404,31 @@ export default function DiscussionPanel({ socket, classroomId, groupId, document
   // 小组标签 → 转发到 AI 讨论（写入 AI 草稿）；AI 标签 → 分享到小组讨论（直接发出）
   const [selectMode, setSelectMode] = useState(false);
   const [selectedIds, setSelectedIds] = useState<Set<string>>(new Set());
+  // 关键字搜索：过滤当前标签的消息（发送者或内容包含关键字）
+  const [keyword, setKeyword] = useState('');
+  // 多选存入笔记进行中（按钮转圈防重复提交）
+  const [savingNotes, setSavingNotes] = useState(false);
+  // 「已添加到学习笔记」浮动提示（自动消失）
+  const [noteSavedTip, setNoteSavedTip] = useState(false);
 
-  // 切换标签（小组/AI）时退出多选模式：引用清除 + 多选状态复位
+  // 当前标签下可见消息
+  const shown = messages.filter((m) => m.type === tab);
+  // 关键字过滤：搜索时只显示匹配的消息（已撤回的不参与搜索）
+  const kw = keyword.trim().toLowerCase();
+  const matched = kw
+    ? shown.filter(
+        (m) =>
+          !m.recalledAt &&
+          ((m.content ?? '').toLowerCase().includes(kw) || (m.senderName ?? '').toLowerCase().includes(kw)),
+      )
+    : shown;
+
+  // 切换标签（小组/AI）时退出多选模式：引用清除 + 多选状态复位 + 清空搜索
   useEffect(() => {
     setQuoting(null);
     setSelectMode(false);
     setSelectedIds(new Set());
+    setKeyword('');
   }, [tab]);
 
   // 多选模式下按 Esc 退出
@@ -437,8 +460,8 @@ export default function DiscussionPanel({ socket, classroomId, groupId, document
     });
   };
 
-  // 当前标签下可转发的消息（排除已撤回的）
-  const selectableMessages = () => shown.filter((m) => !m.recalledAt);
+  // 当前标签下可转发的消息（搜索时仅在匹配结果里全选，排除已撤回的）
+  const selectableMessages = () => matched.filter((m) => !m.recalledAt);
 
   // 全选 / 取消全选
   const selectAll = () => {
@@ -489,6 +512,27 @@ export default function DiscussionPanel({ socket, classroomId, groupId, document
     onShareToPeerDraft?.(transcript);
     setSelectMode(false);
     setSelectedIds(new Set());
+  };
+
+  // AI 标签多选存入学习笔记：拼成聊天记录保存为一条普通笔记（自动关联当前文献）
+  const addSelectedToNotes = async () => {
+    const sel = selectedMessages();
+    if (!sel.length || savingNotes) return;
+    const transcript = `【AI 讨论记录】\n${buildTranscript(sel)}`;
+    setSavingNotes(true);
+    try {
+      await api.post(`/notes/${classroomId}`, { content: transcript, documentId: documentId ?? undefined });
+      onNotesAdded?.();
+      setSelectMode(false);
+      setSelectedIds(new Set());
+      setNoteSavedTip(true);
+      setTimeout(() => setNoteSavedTip(false), 2500);
+    } catch (err: any) {
+      console.error('存入笔记失败', err);
+      alert(err.response?.data?.error || '存入笔记失败');
+    } finally {
+      setSavingNotes(false);
+    }
   };
 
   // 消息表情回应（微信式：同一表情再点一次取消）
@@ -709,10 +753,33 @@ export default function DiscussionPanel({ socket, classroomId, groupId, document
     };
   }, [ctxMenu]);
 
-  const shown = messages.filter((m) => m.type === tab);
-
   return (
-    <div className="flex h-full flex-col bg-white">
+    <div className="relative flex h-full flex-col bg-white">
+      {/* 关键字搜索条：过滤当前标签的消息 */}
+      <div className="flex h-10 shrink-0 items-center gap-2 border-b border-ink-900/5 px-3">
+        <Search size={14} className="shrink-0 text-ink-400" />
+        <input
+          value={keyword}
+          onChange={(e) => setKeyword(e.target.value)}
+          onKeyDown={(e) => {
+            if (e.key === 'Escape') setKeyword('');
+          }}
+          placeholder={tab === 'PEER' ? '搜索小组消息…' : '搜索 AI 对话…'}
+          className="h-7 min-w-0 flex-1 rounded-lg border border-ink-900/10 bg-[#f7f8fa] px-2 text-sm text-ink-900 outline-none transition-colors placeholder:text-ink-500/50 focus:border-brand-500"
+        />
+        {kw ? (
+          <>
+            <span className="shrink-0 text-xs text-ink-400">{matched.length} 条</span>
+            <button
+              onClick={() => setKeyword('')}
+              title="清空搜索"
+              className="shrink-0 rounded p-0.5 text-ink-400 transition-colors hover:bg-ink-900/5 hover:text-ink-900"
+            >
+              <X size={13} />
+            </button>
+          </>
+        ) : null}
+      </div>
       {/* 消息流 */}
       <div
         ref={scrollRef}
@@ -743,8 +810,13 @@ export default function DiscussionPanel({ socket, classroomId, groupId, document
               </>
             )}
           </div>
+        ) : kw && matched.length === 0 ? (
+          <div className="flex h-full flex-col items-center justify-center text-center text-sm text-ink-500">
+            <Search size={28} className="mb-2 opacity-30" />
+            没有找到包含「{keyword.trim()}」的消息
+          </div>
         ) : (
-          shown.map((m) => (
+          matched.map((m) => (
             <Bubble
               key={m.id}
               msg={m}
@@ -788,7 +860,7 @@ export default function DiscussionPanel({ socket, classroomId, groupId, document
 
       {/* 多选模式底部操作栏（微信式）：替代输入区 */}
       {selectMode ? (
-        <div className="flex items-center gap-2 border-t border-ink-900/5 bg-white px-3 py-3">
+        <div className="flex flex-wrap items-center gap-2 border-t border-ink-900/5 bg-white px-3 py-3">
           <button
             onClick={() => {
               setSelectMode(false);
@@ -804,20 +876,32 @@ export default function DiscussionPanel({ socket, classroomId, groupId, document
           >
             {selectableMessages().length > 0 && selectedIds.size === selectableMessages().length ? '取消全选' : '全选'}
           </button>
-          <span className="min-w-0 flex-1 text-center text-xs text-ink-500">
+          <span className="hidden min-w-0 flex-1 text-center text-xs text-ink-500 md:inline">
             已选 {selectedIds.size} 条{selectedIds.size > 0 ? '，点击消息可勾选/取消' : '，点击消息勾选'}
           </span>
           {tab === 'AI' ? (
-            <button
-              onClick={shareSelectedToPeer}
-              disabled={selectedIds.size === 0}
-              className={cn(
-                'flex items-center gap-1.5 rounded-lg px-3 py-1.5 text-sm font-medium text-white transition-all active:scale-95 disabled:opacity-40',
-                'bg-brand-500 hover:bg-brand-600',
-              )}
-            >
-              <Users size={14} /> 分享到小组讨论
-            </button>
+            <>
+              <button
+                onClick={addSelectedToNotes}
+                disabled={selectedIds.size === 0 || savingNotes}
+                className={cn(
+                  'flex items-center gap-1.5 rounded-lg px-3 py-1.5 text-sm font-medium text-white transition-all active:scale-95 disabled:opacity-40',
+                  'bg-amber-500 hover:bg-amber-600',
+                )}
+              >
+                {savingNotes ? <Loader2 size={14} className="animate-spin" /> : <NotebookPen size={14} />} 添加到学习笔记
+              </button>
+              <button
+                onClick={shareSelectedToPeer}
+                disabled={selectedIds.size === 0}
+                className={cn(
+                  'flex items-center gap-1.5 rounded-lg px-3 py-1.5 text-sm font-medium text-white transition-all active:scale-95 disabled:opacity-40',
+                  'bg-brand-500 hover:bg-brand-600',
+                )}
+              >
+                <Users size={14} /> 分享到小组讨论
+              </button>
+            </>
           ) : (
             <button
               onClick={forwardSelectedToAi}
@@ -1098,6 +1182,13 @@ export default function DiscussionPanel({ socket, classroomId, groupId, document
               <Undo2 size={13} className="text-red-500" /> 撤回
             </button>
           )}
+        </div>
+      )}
+
+      {/* 存入笔记成功提示（自动消失） */}
+      {noteSavedTip && (
+        <div className="pointer-events-none absolute left-1/2 top-16 z-30 -translate-x-1/2 rounded-full bg-ink-900/85 px-3.5 py-1.5 text-xs font-medium text-white shadow-lg">
+          已添加到学习笔记
         </div>
       )}
     </div>

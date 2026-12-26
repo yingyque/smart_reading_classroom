@@ -429,12 +429,15 @@ router.get('/:id/my-group', authRequired, async (req: AuthedRequest, res: Respon
     where: { userId: req.user!.id, group: { classroomId: req.params.id } },
     include: {
       group: {
-        include: { members: { include: { user: { select: { id: true, name: true } } } } },
+        include: {
+          classroom: { select: { name: true } },
+          members: { include: { user: { select: { id: true, name: true } } } },
+        },
       },
     },
   });
   if (!member) return res.status(404).json({ error: '尚未分组' });
-  return res.json(member.group);
+  return res.json({ ...member.group, classroomName: member.group.classroom.name });
 });
 
 export default router;

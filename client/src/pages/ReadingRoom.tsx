@@ -202,6 +202,15 @@ export default function ReadingRoom() {
             <BookOpenText size={18} className="text-brand-500" />
             智慧阅读
           </div>
+          {/* 当前课堂名 */}
+          {group.classroomName && (
+            <div className="flex items-center gap-2 text-sm text-ink-500">
+              <span className="text-ink-900/20">/</span>
+              <span className="max-w-48 truncate font-semibold text-ink-700" title={group.classroomName}>
+                {group.classroomName}
+              </span>
+            </div>
+          )}
           {/* 文献切换 */}
           <div className="relative ml-4">
             <button
@@ -371,6 +380,7 @@ export default function ReadingRoom() {
                   onDraftChange={(v) => setTabDrafts((d) => ({ ...d, [asideTab === 'ai' ? 'ai' : 'peer']: v }))}
                   onForwardToAi={forwardToAi}
                   onShareToPeerDraft={shareToPeer}
+                  onNotesAdded={bumpNotes}
                   jumpToMessageId={jumpToMessageId}
                   onJumpDone={() => setJumpToMessageId(null)}
                 />

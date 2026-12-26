@@ -85,6 +85,7 @@ export interface Group {
   id: string;
   name: string;
   classroomId: string;
+  classroomName?: string;
   members: GroupMemberLite[];
 }
 
