@@ -191,8 +191,11 @@ export async function buildAnalytics(classroomId: string): Promise<AnalyticsResu
   const activeUserIds = new Set<string>();
 
   for (const g of groups) {
-    const gPeer = peerMessages.filter((m) => m.groupId === g.id);
-    const gAi = aiMessages.filter((m) => m.groupId === g.id);
+    // 发言按人归属到当前所在组：学生课中被教师调组后，历史消息的 groupId
+    // 仍是调组前的旧组（客户端不感知调组），按 groupId 过滤会漏统计/算错组
+    const memberIds = new Set(g.members.map((m) => m.userId));
+    const gPeer = peerMessages.filter((m) => memberIds.has(m.senderId));
+    const gAi = aiMessages.filter((m) => memberIds.has(m.senderId));
     const activeMembers = new Set<string>();
 
     for (const member of g.members) {
