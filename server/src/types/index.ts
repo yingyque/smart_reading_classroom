@@ -46,7 +46,8 @@ export interface ChatMessage {
   id: string;
   type: MessageType;
   classroomId: string;
-  groupId: string;
+  /** 组被删（重新分组/单组删除）后为 null（消息归档保留） */
+  groupId: string | null;
   documentId: string | null;
   senderId: string;
   senderName: string;
@@ -187,7 +188,8 @@ export interface QuestionLogItem {
   id: string;
   senderId: string;
   senderName: string;
-  groupName: string;
+  /** 提问时所在组已被删除（重新分组）时为 null */
+  groupName: string | null;
   documentTitle: string | null;
   content: string;
   createdAt: Date;
@@ -200,7 +202,8 @@ export interface InteractionLogItem {
   id: string;
   senderId: string;
   senderName: string;
-  groupName: string;
+  /** 发言时所在组已被删除（重新分组）时为 null */
+  groupName: string | null;
   documentTitle: string | null;
   content: string;
   createdAt: Date;

@@ -196,7 +196,8 @@ export function registerChatHandlers(io: Server): void {
         data: { recalledAt: new Date(), content: '', filePath: null, fileOrigName: null, attachments: Prisma.DbNull, reactions: Prisma.DbNull },
       });
       const out = toChatMessage(updated, user.name);
-      io.to(roomOf(msg.groupId)).emit('message:recalled', out);
+      // 组可能在消息发出后 2 分钟内被删（groupId 已置空归档），此时无组房间可广播
+      if (msg.groupId) io.to(roomOf(msg.groupId)).emit('message:recalled', out);
       io.to(teacherRoomOf(msg.classroomId)).emit('message:recalled', out);
     });
 
@@ -207,6 +208,8 @@ export function registerChatHandlers(io: Server): void {
       if (!msg || msg.recalledAt) return;
       // 权限：PEER 消息组内成员可回应；AI 消息属学生私聊，仅本人可回应
       if (msg.type === 'PEER') {
+        // 组被删后 groupId 置空归档，此时已无组员可回应
+        if (!msg.groupId) return;
         const member = await prisma.groupMember.findFirst({ where: { groupId: msg.groupId, userId: user.id } });
         if (!member) return;
       } else if (msg.senderId !== user.id) {
@@ -226,7 +229,8 @@ export function registerChatHandlers(io: Server): void {
       });
       const out = { messageId: msg.id, groupId: msg.groupId, classroomId: msg.classroomId, reactions: parseChatReactions(updated.reactions) };
       // PEER 消息广播到小组房间；AI 消息只发到本人私有房间；两者都同步教师端
-      if (msg.type === 'PEER') io.to(roomOf(msg.groupId)).emit('message:reaction', out);
+      // （组被删后 groupId 置空归档，无组房间可广播）
+      if (msg.type === 'PEER' && msg.groupId) io.to(roomOf(msg.groupId)).emit('message:reaction', out);
       else io.to(userRoomOf(user.id)).emit('message:reaction', out);
       io.to(teacherRoomOf(msg.classroomId)).emit('message:reaction', out);
     });
@@ -437,7 +441,7 @@ function toChatMessage(
     id: string;
     type: string;
     classroomId: string;
-    groupId: string;
+    groupId: string | null;
     documentId: string | null;
     senderId: string;
     isAiReply: boolean;

@@ -93,7 +93,9 @@ model Message {
   id          String      @id @default(cuid())
   type        String // PEER | AI
   classroomId String
-  groupId     String
+  // 组被删（一键重新分组/单组删除）后置空归档：消息保留供画像统计（按人归属），
+  // 不进任何组的历史面板（历史路由按 groupId 过滤，null 不匹配）
+  groupId     String?
   documentId  String?
   senderId    String // 发起学生（AI 回复也归属到触发它的学生）
   isAiReply   Boolean     @default(false) // true 表示该条为 AI 的回复
@@ -107,7 +109,7 @@ model Message {
   createdAt   DateTime    @default(now())
 
   classroom Classroom @relation(fields: [classroomId], references: [id], onDelete: Cascade)
-  group     Group     @relation(fields: [groupId], references: [id], onDelete: Cascade)
+  group     Group?    @relation(fields: [groupId], references: [id], onDelete: SetNull)
   document  Document? @relation(fields: [documentId], references: [id], onDelete: SetNull)
   sender    User      @relation(fields: [senderId], references: [id], onDelete: Cascade)
 

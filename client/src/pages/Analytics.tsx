@@ -48,7 +48,7 @@ function downloadRecordsCsv(
     const cells = [
       new Date(r.createdAt).toLocaleString('zh-CN', { hour12: false }),
       r.senderName,
-      r.groupName,
+      r.groupName ?? '已解散',
       r.documentTitle ?? '',
       r.content,
     ];
@@ -285,7 +285,7 @@ export default function Analytics() {
                         })}
                       </td>
                       <td className="whitespace-nowrap px-3 py-2 font-medium text-ink-900">{q.senderName}</td>
-                      <td className="whitespace-nowrap px-3 py-2 text-ink-500">{q.groupName}</td>
+                      <td className="whitespace-nowrap px-3 py-2 text-ink-500">{q.groupName ?? '已解散'}</td>
                       <td className="max-w-40 truncate px-3 py-2 text-ink-500" title={q.documentTitle ?? ''}>
                         {q.documentTitle ?? '—'}
                       </td>
@@ -401,7 +401,7 @@ export default function Analytics() {
                         })}
                       </td>
                       <td className="whitespace-nowrap px-3 py-2 font-medium text-ink-900">{q.senderName}</td>
-                      <td className="whitespace-nowrap px-3 py-2 text-ink-500">{q.groupName}</td>
+                      <td className="whitespace-nowrap px-3 py-2 text-ink-500">{q.groupName ?? '已解散'}</td>
                       <td className="max-w-40 truncate px-3 py-2 text-ink-500" title={q.documentTitle ?? ''}>
                         {q.documentTitle ?? '—'}
                       </td>
@@ -609,7 +609,7 @@ function QuestionDetailModal({ question, onClose }: { question: QuestionLogItem;
           <div>
             <div className="flex items-center gap-2 font-semibold text-ink-900">
               {question.senderName}
-              <span className="text-sm font-normal text-ink-500">{question.groupName}</span>
+              <span className="text-sm font-normal text-ink-500">{question.groupName ?? '已解散'}</span>
             </div>
             <div className="mt-0.5 flex items-center gap-3 text-xs text-ink-500">
               <span>{new Date(question.createdAt).toLocaleString('zh-CN', { hour12: false })}</span>

@@ -260,7 +260,8 @@ export async function buildAnalytics(classroomId: string): Promise<AnalyticsResu
       id: m.id,
       senderId: m.senderId,
       senderName: m.sender.name,
-      groupName: m.group.name,
+      // 组被删（重新分组）后消息归档保留、group 置空，展示层显示「已解散」
+      groupName: m.group?.name ?? null,
       documentTitle: m.document?.title ?? null,
       content: m.content || attachmentLabel(m),
       createdAt: m.createdAt,
@@ -275,7 +276,8 @@ export async function buildAnalytics(classroomId: string): Promise<AnalyticsResu
       id: m.id,
       senderId: m.senderId,
       senderName: m.sender.name,
-      groupName: m.group.name,
+      // 同上：组被删后归档消息的 group 为空
+      groupName: m.group?.name ?? null,
       documentTitle: m.document?.title ?? null,
       content: m.content || attachmentLabel(m),
       createdAt: m.createdAt,
@@ -334,7 +336,7 @@ function buildTimeline(peer: { createdAt: Date }[], ai: { createdAt: Date }[]): 
 
 // 小组内成员互动网络：同组学生之间建立连边，节点大小按发言量
 function buildNetwork(
-  peerMessages: { senderId: string; groupId: string }[],
+  peerMessages: { senderId: string; groupId: string | null }[],
   groups: { id: string; name: string; members: { userId: string; user: { name: string } }[] }[],
 ): { nodes: InteractionNode[]; links: InteractionLink[] } {
   const nodes: InteractionNode[] = [];
