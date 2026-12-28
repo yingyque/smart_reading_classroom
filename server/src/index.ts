@@ -12,6 +12,7 @@ import noteRoutes from './routes/notes';
 import chatRoutes from './routes/chat';
 import adminRoutes from './routes/admin';
 import { registerChatHandlers } from './sockets/chat';
+import { setIO } from './sockets/io';
 import { initSharedKeyPool, pickSharedKey } from './services/sharedKeyService';
 
 const app = express();
@@ -58,6 +59,7 @@ app.use(
 const io = new Server(server, {
   cors: { origin: corsOrigin, credentials: true },
 });
+setIO(io); // 供 HTTP 路由推送（如教师调组通知）
 registerChatHandlers(io);
 
 // 云平台（Render 等）要求监听 0.0.0.0 和平台分配的 PORT

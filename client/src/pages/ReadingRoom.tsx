@@ -6,6 +6,7 @@ import { getSocket } from '../lib/socket';
 import { useAuth } from '../context/AuthContext';
 import { DocumentLite, Group, QuoteNotify, ChatMessage } from '../types';
 import { takePendingQuoteNotify } from '../lib/quoteNotify';
+import { showToast } from '../components/ToastHost';
 import DocumentViewer from '../components/DocumentViewer';
 import DiscussionPanel from '../components/DiscussionPanel';
 import NotePanel from '../components/NotePanel';
@@ -134,6 +135,44 @@ export default function ReadingRoom() {
       .catch((err) => console.error('加载阅读室失败', err))
       .finally(() => setLoading(false));
   }, [classroomId]);
+
+  // 教师调组同步：在线时收 group:moved 推送即时刷新；断线期间被调组则推送已丢失，
+  // 重连后重拉 my-group 兜底（socket 房间成员随旧连接丢失，本地分组状态可能过期）
+  const groupIdRef = useRef<string | null>(null);
+  useEffect(() => {
+    groupIdRef.current = group?.id ?? null;
+  }, [group]);
+  useEffect(() => {
+    if (!classroomId) return;
+    const refreshGroup = () => {
+      api
+        .get(`/classrooms/${classroomId}/my-group`)
+        .then((g) => {
+          const prev = groupIdRef.current;
+          if (prev !== null && prev !== g.data.id) {
+            showToast({ text: `教师已将你调至「${g.data.name}」` });
+            bumpNotes(); // 组员笔记可见性随新组变化，触发 NotePanel 重拉
+          }
+          setGroup(g.data);
+        })
+        .catch(() => {
+          // 404 = 已被移回未分组池
+          if (groupIdRef.current !== null) {
+            showToast({ text: '教师已将你移出小组，请等待重新分组' });
+          }
+          setGroup(null);
+        });
+    };
+    const onMoved = (p: { classroomId: string }) => {
+      if (p.classroomId === classroomId) refreshGroup();
+    };
+    socket.on('group:moved', onMoved);
+    socket.on('connect', refreshGroup);
+    return () => {
+      socket.off('group:moved', onMoved);
+      socket.off('connect', refreshGroup);
+    };
+  }, [socket, classroomId]);
 
   // 消息被引用 → 点击通知跳进来：切到小组讨论并定位到被引用消息
   useEffect(() => {

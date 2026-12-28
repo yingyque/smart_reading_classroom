@@ -10,6 +10,7 @@ import {
 import { QueueTimeoutError } from '../services/execQueue';
 import { config } from '../config/env';
 import { CHAT_FILE_NAME_RE, parseChatAttachments, parseChatReactions, REACTION_EMOJIS } from '../routes/chat';
+import { groupRoomOf as roomOf, teacherRoomOf, userRoomOf } from './io';
 import {
   ChatAttachment,
   ChatMessage,
@@ -27,11 +28,6 @@ import {
 interface SocketUser extends JwtPayload {
   name: string;
 }
-
-const roomOf = (groupId: string) => `group:${groupId}`;
-const teacherRoomOf = (classroomId: string) => `teacher:${classroomId}`;
-// 用户私有房间：AI 对话（学生↔AI 私聊）只发到这里与教师房间，不进小组房间
-const userRoomOf = (userId: string) => `user:${userId}`;
 
 // 有待处理 AI 请求（排队中或执行中）的学生：防止一个学生连发多条把全局队列占满
 const pendingAiUsers = new Set<string>();

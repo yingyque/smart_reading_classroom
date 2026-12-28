@@ -6,6 +6,7 @@ import { authRequired, roleRequired, AuthedRequest } from '../middleware/auth';
 import { config } from '../config/env';
 import { ensureWorkspace, removeClassroomContainers } from '../services/containerService';
 import { speakTiersForClassroom } from '../services/analyticsService';
+import { getIO, groupRoomOf, userRoomOf } from '../sockets/io';
 import type { SpeakTier } from '../types';
 
 const router = Router();
@@ -329,6 +330,20 @@ router.post('/:id/groups/move', authRequired, roleRequired('TEACHER'), async (re
       await tx.groupMember.create({ data: { groupId: toGroupId, userId } });
     }
   });
+
+  // 通知被调组的学生（多端同时在线都能收到）：
+  // 1) 服务端直接修正 socket 房间——离开旧组房间、加入新组房间，
+  //    即使旧版客户端不认识 group:moved 事件，后续组消息路由也已正确；
+  // 2) 推 group:moved 让客户端刷新分组状态（组名/组员/讨论历史随新组切换），
+  //    之后学生发的消息才会带新组 groupId（否则继续落库到旧组）。
+  const io = getIO();
+  if (io) {
+    const userRoom = userRoomOf(userId);
+    const fromGroupId = member?.groupId ?? null;
+    if (fromGroupId) io.in(userRoom).socketsLeave(groupRoomOf(fromGroupId));
+    if (toGroupId) io.in(userRoom).socketsJoin(groupRoomOf(toGroupId));
+    io.to(userRoom).emit('group:moved', { classroomId, groupId: toGroupId ?? null });
+  }
   return res.json(await groupingState(classroomId));
 });
 
